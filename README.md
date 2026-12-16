@@ -315,8 +315,12 @@ ReCoongan/
 
 ---
 
-## Ethical Use
+## Disclaimer & Ethical Use
 
-ReCoongan is built strictly for **authorized security assessments, defensive posture reviews, education, and research**.
+> [!CAUTION]
+> **Authorized Testing Only.** Scanning networks, domains, or web applications without prior, explicit written permission from the asset owner may violate applicable computer misuse and cybersecurity laws.
 
-Only scan systems that you own or have explicit written authorization to test. You are solely responsible for complying with applicable laws and engagement scope.
+1. **Authorized Scope Only**: ReCoongan is developed strictly for **authorized security assessments, defensive posture reviews, academic research, and security education**. You must only run this tool against systems you own or have explicit written authorization to test.
+2. **Active Network Traffic Notice**: While ReCoongan never sends exploit payloads, certain modules — specifically **Phase 2 of `recoongan start`**, `--discover-paths`, `--discover-content`, and `--check-services` — generate active HTTP/HTTPS probe traffic that can appear in access logs, consume bandwidth, trigger IDS/IPS alerts, or cause WAF rate-limiting/IP blocks on target infrastructure. Configure `--rate`, `--concurrency`, and `--wordlist-limit` appropriately for your engagement rules.
+3. **No Guarantee of Complete Security**: Reconnaissance results reflect observable external signals at scan time only. A high header grade (`A`), zero passive CVE candidates, or a detected WAF/CDN layer **does not guarantee** that an application is free of vulnerabilities or properly configured internally. All findings require manual analyst verification.
+4. **Limitation of Liability ("AS IS")**: This software is provided **"AS IS"**, without warranty of any kind, express or implied. The authors and contributors assume **no liability or responsibility** for any misuse, service disruption, data loss, legal consequences, or damages direct or indirect arising from the use of this tool. The end user bears full legal and operational responsibility for their actions.
