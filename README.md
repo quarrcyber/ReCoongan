@@ -22,25 +22,33 @@ With a single command — **`recoongan start <target>`** — ReCoongan executes 
 
 ---
 
-## Evaluation Overview: Verified Metrics, Accuracy & Enterprise Value
+## Evaluation Overview: Verified Metrics, Accuracy Profile & Enterprise Value
 
-### Verified Local Benchmark & Quality Metrics
+### Verified Local Test & Engineering Metrics
 
-| Metric | Verified Result | Notes from Local Test Bench |
+*(All figures below are measured directly from the codebase and local Windows/Python 3.14 integration test bench — no synthetic field percentages.)*
+
+| Metric | Measured Result | Verification Basis |
 | :--- | :--- | :--- |
-| **Automated Test Verification** | **`193 / 193` Passed (`100%`)** | Verified across live loopback HTTP/1.1, self-signed/expired TLS sockets, DNS, CVE, Edge/WAF, and PDF/HTML export |
-| **Baseline Request Efficiency** | **`1` HTTP fetch -> `5` passive analyses** | Single baseline response drives Header Grading, Cookie Audit, HTTP Intel, Edge/WAF Fingerprinting, and CVE Extraction (`0` exploit traffic) |
-| **Protocol & Header Rule Precision** | **`100%` deterministic** | Direct RFC/X.509 validation (RFC 6797 HSTS-over-HTTP detection, `__Host-`/`__Secure-` cookie invariants, SAN wildcard matching, TLS trust verification) |
-| **Edge / CDN / WAF Accuracy Model** | **`9` provider families · `0–100%` weighted confidence** | Multi-signal scoring across response/redirect headers, cookie prefixes, and challenge body markers (`High >=70%`, `Medium 40–69%`, `Low <40%`) with raw evidence |
-| **Path Discovery False-Positive Control** | **Auto Soft-404 calibration** | Baseline comparison filters wildcard `200 OK` trap pages across `36,036` built-in wordlist entries (`40` async workers default, configurable `--rate`) |
-| **CVE Mapping Discipline** | **Evidence-graded (`medium` / `low`)** | Exact observed version queries to OSV (+ optional NVD 2.0), explicitly flagged `potential` to avoid false positives on backported OS patches |
+| **Local Test Suite** | **`193` passed · `0` failed** | `46.6s` local `pytest` run (`12` Linux-PTY/host-specific tests skipped on Windows) covering live loopback HTTP/1.1, self-signed/expired TLS sockets, DNS, CVE, Edge/WAF, and PDF/HTML export |
+| **Baseline Request Reuse** | **`1` HTTP fetch -> `6` passive checks** | Initial response is reused across HTTP Metadata, Header Grading (`6` rules), Redirect Chain, Cookie Audit, HTTP Intel, and Edge/WAF Fingerprinting (`0` extra target requests) |
+| **Header, Cookie & TLS Checks** | **Rule-based (RFC / X.509)** | Evaluates exact wire evidence: RFC 6797 §8.1 HSTS-over-HTTP invalidation, `__Host-`/`__Secure-` cookie invariants, SAN single-label wildcard matching, and separate `CERT_REQUIRED` trust validation |
+| **Edge / CDN / WAF Fingerprinting** | **`9` signatures · `0–100%` confidence** | Weighted multi-signal model (`+45` dedicated header, `+35` header token, `+35` cookie prefix, `+30` body marker -> `High >=70%`, `Medium 40–69%`, `Low <40%`) with raw evidence attached |
+| **Path Discovery Noise Control** | **Baseline Soft-404 filtering** | Calibrates against baseline responses and body similarity to suppress wildcard `200 OK` trap pages across `36,036` built-in `wordlist.txt` paths (`40` async workers default, `50,000` entry cap) |
+| **Package Footprint** | **`661 KB` (`~0.65 MB`, `42` files)** | Pure Python source, Jinja2/CSS report templates, and built-in wordlists (`<200 KB` zipped) with zero external scanner binaries |
+
+### Accuracy Boundaries (What ReCoongan Claims — and Does Not Claim)
+
+* **Passive Edge/WAF Detection**: Achieves `High` confidence when providers emit standard headers/cookies (e.g., `CF-Ray`, `X-Amz-Cf-Id`, `incap_ses_*`), and intentionally downgrades single generic banners (e.g., `Server: nginx` alone = `35% Low`) because banners can be customized. Silent/transparent WAFs that strip all identifying headers cannot be confirmed passively without active payload probing (which ReCoongan intentionally avoids).
+* **Passive CVE Mapping**: Queries OSV (and optional NVD 2.0) strictly from observed version banners and marks every match `potential` (`medium` or `low` confidence), because Linux distributions frequently backport security fixes without incrementing banner versions.
+* **Security Header Grade (`A`–`F`)**: Evaluates browser security header posture only; it is reported alongside—never conflated with—TLS trust, application logic, or overall system security.
 
 ### How ReCoongan Helps Enterprises
 
-* **Continuous External Attack Surface Visibility**: Quickly inventories internet-facing assets, certificate-derived subdomains (SANs), unintended plaintext HTTP endpoints, exposed public files (`/admin`, `robots.txt`, `security.txt`), and expiring or untrusted TLS certificates before attackers do.
-* **Production-Safe Posture & CI/CD Release Gating**: Zero exploit payloads and strict rate/timeout controls make scans safe for live production environments, while `--minimum-grade {A..F}` enables automated security-header enforcement in **CI/CD & DevSecOps pipelines**.
-* **Cloud & Edge Perimeter Assurance**: Passively verifies whether web applications are actually routed behind expected **CDN / WAF** protections (Cloudflare, CloudFront/AWS WAF, Akamai, Fastly, Imperva, F5, Sucuri, Vercel) and audits exported AWS CloudFront configs **100% offline** (`--edge-config`) without exposing cloud credentials or internal ARNs.
-* **Audit-Ready Reporting in Seconds**: Eliminates manual screenshot/note compilation by generating standardized **8-section A4 PDF/HTML reports** for leadership and compliance reviews alongside machine-readable **JSON** for SIEM/SOAR ingestion.
+* **External Attack Surface Visibility**: Inventories public web assets, certificate-derived subdomains (SANs), plaintext HTTP exposures, public files (`/admin`, `robots.txt`, `security.txt`), and expiring or untrusted TLS certificates before attackers do.
+* **Production-Safe Posture & CI/CD Release Gating**: Sends zero exploit payloads and enforces configurable rate/timeout limits, while `--minimum-grade {A..F}` provides automated security-header gating in **CI/CD & DevSecOps pipelines**.
+* **Cloud & Edge Perimeter Verification**: Passively checks whether live endpoints traverse expected **CDN / WAF** layers and audits exported AWS CloudFront configs **100% offline** (`--edge-config`) without exposing cloud credentials or internal ARNs.
+* **Standardized Audit Deliverables**: Replaces manual note-taking with a consistent **8-section A4 PDF/HTML report** for management/compliance review and structured **JSON** for SIEM/SOAR pipelines.
 
 ---
 
