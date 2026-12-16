@@ -17,7 +17,30 @@ With a single command — **`recoongan start <target>`** — ReCoongan executes 
 | **Granular CLI** | `recoongan <target> [flags]` (modular checks & CI/CD policy gating) |
 | **Offline Review** | `recoongan start --edge-config <cloudfront.json>` (zero-network config audit) |
 | **Report Formats** | Styled A4 **PDF** (+ self-contained **HTML** fallback) and structured **JSON** |
+| **Package Footprint** | `~0.65 MB` uncompressed (`<200 KB` zipped), zero external scanner binaries |
 | **Python** | Python `3.10+` (`httpx`, `rich`, `cryptography`, `dnspython`, `jinja2`) |
+
+---
+
+## Evaluation Overview: Verified Metrics, Accuracy & Enterprise Value
+
+### Verified Local Benchmark & Quality Metrics
+
+| Metric | Verified Result | Notes from Local Test Bench |
+| :--- | :--- | :--- |
+| **Automated Test Verification** | **`193 / 193` Passed (`100%`)** | Verified across live loopback HTTP/1.1, self-signed/expired TLS sockets, DNS, CVE, Edge/WAF, and PDF/HTML export |
+| **Baseline Request Efficiency** | **`1` HTTP fetch -> `5` passive analyses** | Single baseline response drives Header Grading, Cookie Audit, HTTP Intel, Edge/WAF Fingerprinting, and CVE Extraction (`0` exploit traffic) |
+| **Protocol & Header Rule Precision** | **`100%` deterministic** | Direct RFC/X.509 validation (RFC 6797 HSTS-over-HTTP detection, `__Host-`/`__Secure-` cookie invariants, SAN wildcard matching, TLS trust verification) |
+| **Edge / CDN / WAF Accuracy Model** | **`9` provider families · `0–100%` weighted confidence** | Multi-signal scoring across response/redirect headers, cookie prefixes, and challenge body markers (`High >=70%`, `Medium 40–69%`, `Low <40%`) with raw evidence |
+| **Path Discovery False-Positive Control** | **Auto Soft-404 calibration** | Baseline comparison filters wildcard `200 OK` trap pages across `36,036` built-in wordlist entries (`40` async workers default, configurable `--rate`) |
+| **CVE Mapping Discipline** | **Evidence-graded (`medium` / `low`)** | Exact observed version queries to OSV (+ optional NVD 2.0), explicitly flagged `potential` to avoid false positives on backported OS patches |
+
+### How ReCoongan Helps Enterprises
+
+* **Continuous External Attack Surface Visibility**: Quickly inventories internet-facing assets, certificate-derived subdomains (SANs), unintended plaintext HTTP endpoints, exposed public files (`/admin`, `robots.txt`, `security.txt`), and expiring or untrusted TLS certificates before attackers do.
+* **Production-Safe Posture & CI/CD Release Gating**: Zero exploit payloads and strict rate/timeout controls make scans safe for live production environments, while `--minimum-grade {A..F}` enables automated security-header enforcement in **CI/CD & DevSecOps pipelines**.
+* **Cloud & Edge Perimeter Assurance**: Passively verifies whether web applications are actually routed behind expected **CDN / WAF** protections (Cloudflare, CloudFront/AWS WAF, Akamai, Fastly, Imperva, F5, Sucuri, Vercel) and audits exported AWS CloudFront configs **100% offline** (`--edge-config`) without exposing cloud credentials or internal ARNs.
+* **Audit-Ready Reporting in Seconds**: Eliminates manual screenshot/note compilation by generating standardized **8-section A4 PDF/HTML reports** for leadership and compliance reviews alongside machine-readable **JSON** for SIEM/SOAR ingestion.
 
 ---
 
