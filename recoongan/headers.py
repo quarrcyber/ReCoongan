@@ -344,9 +344,7 @@ SECURITY_RULES = [
     validator=validate_csp,
 ),
 ]
-def analyze_headers(
-    headers
-) -> list[Finding]:
+def analyze_headers(headers, *, scheme: str | None = None) -> list[Finding]:
 
     normalized_headers = {
         name.lower(): value
@@ -362,6 +360,9 @@ def analyze_headers(
         )
 
         status, note = rule.validator(value)
+        if scheme == "http" and rule.name == "Strict-Transport-Security" and value is not None:
+            # RFC 6797 section 8.1: a plaintext response cannot set HSTS.
+            status, note = "IGNORED", "Browsers ignore HSTS sent over plaintext HTTP."
 
         if value is None:
             evidence = "Header not present"

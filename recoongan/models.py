@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Callable
 
 
@@ -85,6 +85,49 @@ class HTTPIntelligence:
     findings: list[HTTPFinding]
 
 
+@dataclass
+class TechEvidence:
+    """Observed product/version evidence used for passive CVE lookup."""
+
+    product: str
+    version: str
+    ecosystem: str | None
+    source: str
+    confidence: str
+    evidence: str
+
+
+@dataclass
+class CVECandidate:
+    """A potential CVE mapped to observed technology evidence."""
+
+    cve_id: str
+    product: str
+    version: str
+    summary: str
+    severity: str | None
+    cvss: str | None
+    confidence: str
+    evidence_source: str
+    status: str = "potential"
+    references: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CVEIntelligence:
+    """Passive CVE results and lookup provenance for one target."""
+
+    enabled: bool
+    mode: str
+    technologies: list[TechEvidence]
+    candidates: list[CVECandidate]
+    queried_packages: list[str] = field(default_factory=list)
+    lookup_status: str = "not_requested"
+    errors: list[str] = field(default_factory=list)
+    nvd_used: bool = False
+    nvd_status: str = "not_requested"
+
+
 
 @dataclass
 class RedirectHop:
@@ -154,6 +197,23 @@ class ContentProbe:
 
 
 # ---------------- TLS Intelligence ----------------
+@dataclass
+class TransportInfo:
+    """Observed HTTP transport, separate from optional certificate inspection."""
+
+    requested_url: str
+    final_url: str
+    scheme: str
+    tls_available: bool
+    cert_verified: bool | None
+    verification_disabled: bool
+    fallback_scheme: str | None = None
+    fallback_reason: str | None = None
+    tls_status: str = "not_checked"
+    failure_reason: str | None = None
+    plaintext_urls: list[str] = field(default_factory=list)
+
+
 @dataclass
 class HostnameCandidate:
     hostname: str
@@ -266,7 +326,7 @@ class TLSResult:
     hostname_match: bool
     warnings: list[str]
 
-    trust_valid: bool
+    trust_valid: bool | None
     trust_error: str | None
     supported_versions: list[str]
     weak_protocols: list[str]

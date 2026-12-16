@@ -107,7 +107,8 @@ def _validate_trust(
     host: str,
     port: int,
     timeout: float,
-) -> tuple[bool, str | None]:
+) -> tuple[bool | None, str | None]:
+    """Return None for connection errors: they do not prove invalid trust."""
     context = ssl.create_default_context()
     context.check_hostname = True
     context.verify_mode = ssl.CERT_REQUIRED
@@ -140,7 +141,7 @@ def _validate_trust(
         ssl.SSLError,
     ) as exc:
         return (
-            False,
+            None,
             str(exc),
         )
 
@@ -224,7 +225,7 @@ def _enumerate_supported_tls_versions(
 
 def _build_tls_findings(
     *,
-    trust_valid: bool,
+    trust_valid: bool | None,
     trust_error: str | None,
     hostname_match: bool,
     days_remaining: int,
@@ -256,7 +257,7 @@ def _build_tls_findings(
             )
         )
 
-    if not trust_valid:
+    if trust_valid is False:
         findings.append(
             TLSSecurityFinding(
                 check="certificate-trust",
@@ -264,6 +265,17 @@ def _build_tls_findings(
                 severity="HIGH",
                 note="Certificate chain could not be validated by the local trust store.",
                 evidence=trust_error or "trust validation failed",
+            )
+        )
+
+    elif trust_valid is None:
+        findings.append(
+            TLSSecurityFinding(
+                check="certificate-trust",
+                status="UNKNOWN",
+                severity="INFO",
+                note="Trust validation could not complete; no trust verdict is available.",
+                evidence=trust_error or "trust check unavailable",
             )
         )
 

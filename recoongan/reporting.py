@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from urllib.parse import urlsplit
 from dataclasses import asdict
 
@@ -25,10 +26,12 @@ from .models import (
 
     WebResourceAnalysis,
     TLSResult,
+    TransportInfo,
     DNSRecord,
     DNSResolution,
     DNSIntelligence,
     HTTPIntelligence,
+    CVEIntelligence,
 )
 from .models import (
     ContentProbe,
@@ -140,6 +143,33 @@ def print_target_info(
         f"[bold]Final URL:[/bold] "
         f"{escape(final_url)}"
     )
+
+
+def print_transport_info(transport: TransportInfo) -> None:
+    """Always show transport evidence, even when --check-tls is not requested."""
+    if transport.scheme == "http":
+        label = "[yellow]Plaintext HTTP (No TLS on this connection)[/yellow]"
+    elif transport.cert_verified:
+        label = "[green]HTTPS (certificate verified)[/green]"
+    else:
+        label = "[yellow]HTTPS (certificate verification disabled)[/yellow]"
+    console.print(f"[bold]Transport:[/bold] {label}")
+    if transport.fallback_scheme:
+        console.print(
+            f"[yellow]HTTPS connection failed; retried HTTP: "
+            f"{escape(transport.fallback_reason or '')}[/yellow]"
+        )
+    if transport.verification_disabled:
+        console.print(
+            "[yellow]--insecure: certificate verification is disabled for HTTP "
+            "requests, redirects, and discovery. TLS trust checks remain enabled.[/yellow]"
+        )
+    if transport.plaintext_urls:
+        console.print(
+            "[yellow]Plaintext HTTP was used on: "
+            + escape(", ".join(transport.plaintext_urls))
+            + "[/yellow]"
+        )
 
 def print_report(
     findings: list[Finding],
@@ -317,15 +347,19 @@ def build_report_data(
 
     service_probes: list[HostServiceProbe],
     correlation: ReconCorrelation | None,
+    cve_intelligence: CVEIntelligence | None,
 
     score: float,
     grade: str,
+    transport: TransportInfo | None = None,
+    edge_waf_fingerprint: dict | None = None,
 ) -> dict:
 
     return {
         "target": target,
         "final_url": final_url,
         "status_code": status_code,
+        "transport": asdict(transport) if transport is not None else None,
         "http": asdict(metadata),
         "http_intelligence": (
             asdict(http_intelligence)
@@ -429,10 +463,12 @@ def build_report_data(
             if correlation is not None
             else None
         ),
-
-
-
-
+        "cve_intelligence": (
+            asdict(cve_intelligence)
+            if cve_intelligence is not None
+            else None
+        ),
+        "edge_waf_fingerprint": edge_waf_fingerprint,
     }
 
 def print_correlation(
@@ -504,16 +540,77 @@ def print_correlation(
 
     console.print(summary_table)
 
+
+def print_cve_intelligence(
+    intelligence: CVEIntelligence | None,
+) -> None:
+    if intelligence is None:
+        return
+
+    table = Table(title="Passive CVE Intelligence", show_header=True, header_style="bold")
+    table.add_column("Technology", overflow="fold")
+    table.add_column("Version", no_wrap=True)
+    table.add_column("CVE", no_wrap=True)
+    table.add_column("Severity", no_wrap=True)
+    table.add_column("Confidence", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    if intelligence.candidates:
+        for candidate in intelligence.candidates:
+            table.add_row(
+                escape(candidate.product),
+                escape(candidate.version),
+                escape(candidate.cve_id),
+                escape(candidate.severity or "Unknown"),
+                escape(candidate.confidence),
+                escape(candidate.status),
+            )
+    else:
+        table.add_row("No potential CVE", "", "", "", "", escape(intelligence.lookup_status))
+    console.print(table)
+    console.print(
+        f"[dim]Mode: {escape(intelligence.mode)}; "
+        f"versioned evidence: {len(intelligence.technologies)}; "
+        f"packages queried: {len(intelligence.queried_packages)}; "
+        f"NVD: {escape(intelligence.nvd_status)}[/dim]"
+    )
+    for error in intelligence.errors:
+        console.print(f"[yellow]CVE lookup warning: {escape(error)}[/yellow]")
+
+
+def print_edge_waf_fingerprint(
+    edge_waf_info: dict | None,
+    target_console: Console | None = None,
+) -> None:
+    if not edge_waf_info:
+        return
+
+    out = target_console or console
+    summary = str(edge_waf_info.get("summary") or "")
+    out.print(f"\n[bold]\\[Edge / CDN / WAF Fingerprint][/bold] {escape(summary)}")
+
+    matches = edge_waf_info.get("matches") or []
+    for match in matches:
+        provider = escape(str(match.get("provider", "")))
+        category = escape(str(match.get("category", "")))
+        confidence = match.get("confidence", 0)
+        level = escape(str(match.get("confidence_level", "")))
+        out.print(
+            f"  - [bold]{provider}[/bold] ({category}) | "
+            f"Confidence: {confidence}% ({level})"
+        )
+        for ev in match.get("evidence") or []:
+            out.print(f"      * {escape(str(ev))}")
+
+
 def write_json_report(
     data: dict,
     file_path: str,
+    *,
+    overwrite: bool = True,
 ) -> None:
-
-    with open(
-        file_path,
-        "w",
-        encoding="utf-8"
-    ) as file:
+    path = Path(file_path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w" if overwrite else "x", encoding="utf-8") as file:
 
         json.dump(
             data,
@@ -834,7 +931,9 @@ def print_tls_info(
     table.add_row(
         "Trust Valid",
         (
-            "[green]YES[/green]"
+            "[yellow]UNKNOWN[/yellow]"
+            if result.trust_valid is None
+            else "[green]YES[/green]"
             if result.trust_valid
             else "[red]NO[/red]"
         ),

@@ -1,0 +1,20 @@
+{
+  "DistributionConfig": {
+    "Enabled": true,
+    "CallerReference": "local-review-example",
+    "Origins": {
+      "Quantity": 1,
+      "Items": [{"Id": "example", "DomainName": "origin.invalid"}]
+    },
+    "WebACLId": "example-web-acl",
+    "DefaultCacheBehavior": {
+      "TargetOriginId": "example",
+      "FunctionAssociations": {
+        "Quantity": 1,
+        "Items": [{"FunctionARN": "example-function", "EventType": "viewer-request"}]
+      },
+      "LambdaFunctionAssociations": {"Quantity": 0}
+    },
+    "CacheBehaviors": {"Quantity": 0}
+  }
+}

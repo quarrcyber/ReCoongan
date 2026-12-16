@@ -25,6 +25,7 @@ def fetch_web_resource(
     name: str,
     path: str,
     timeout: float = 10.0,
+    verify: bool = True,
 ) -> WebResource:
 
     url = urljoin(
@@ -37,6 +38,7 @@ def fetch_web_resource(
             url,
             timeout=timeout,
             follow_redirects=True,
+            verify=verify,
         )
 
     except httpx.RequestError as exc:
@@ -75,6 +77,7 @@ def collect_web_resources(
     base_url: str,
     timeout: float = 10.0,
     names: set[str] | None = None,
+    verify: bool = True,
 ) -> list[WebResource]:
     resources: list[WebResource] = []
 
@@ -88,6 +91,7 @@ def collect_web_resources(
             name=name,
             path=path,
             timeout=timeout,
+            verify=verify,
         )
 
         resources.append(

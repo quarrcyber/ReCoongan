@@ -1,6 +1,7 @@
 import json
 import httpx
 import time
+import sys
 from urllib.parse import urlsplit, urljoin
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from .scoring import (
 from .reporting import (
     console,
     print_target_info,
+    print_transport_info,
     print_http_metadata,
     print_http_intelligence,
     print_http_cookies,
@@ -53,10 +55,13 @@ from .reporting import (
     print_service_probes,
     print_dns_records,
     print_correlation,
+    print_cve_intelligence,
+    print_edge_waf_fingerprint,
 )
 from .network import (
     normalize_url,
-    fetch_url,
+    fetch_target,
+    is_certificate_error,
     parse_tls_endpoint,
 )
 from .cli import parse_args
@@ -109,33 +114,64 @@ from .dns_recon import (
 from .correlation import (
     correlate_recon_evidence,
 )
+from .cve_recon import collect_cve_intelligence
+from .edge_waf_fingerprint import fingerprint_edge_waf
 
 
 from .branding import (
     print_recoongan_banner,
 )
+from .runtime import configure_console
 
 #console
 console = Console()
 
 #-----------------------main---------------------------------
 def main() -> int:
-    scan_started = time.perf_counter()
-    args = parse_args()
+    configure_console()
+    try:
+        # Dispatch before the legacy positional-target parser.
+        if sys.argv[1:2] == ["start"]:
+            from .start_workflow import start_main
+            return start_main(sys.argv[2:], console)
+        return run_scan(parse_args())
+    except (KeyboardInterrupt, EOFError):
+        console.print("\n[yellow]Scan cancelled.[/yellow]")
+        return 130
 
-    print_recoongan_banner(
-        console
-    )
+
+def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
+    """Run the same scan engine for both CLI arguments and guided menu plans."""
+    scan_started = time.perf_counter()
+
+    def stage(message: str) -> None:
+        if stage_callback is not None:
+            stage_callback(message)
+
+    if stage_callback is None:
+        print_recoongan_banner(console)
 
     correlation_requested = (
         args.correlate
         or args.all_modules
     )
 
+    cve_requested = (
+        getattr(args, "cve", False)
+        or getattr(args, "cve_offline", False)
+        or getattr(args, "cve_nvd", False)
+    )
+
     http_intel_requested = (
         args.http_intel
         or args.all_modules
         or correlation_requested
+        or cve_requested
+    )
+
+    edge_waf_requested = (
+        getattr(args, "edge_waf", False)
+        or args.all_modules
     )
 
     tls_requested = (
@@ -186,25 +222,31 @@ def main() -> int:
         )
 
     target = args.target
-    url = normalize_url(
-        target
-    )
+    try:
+        url = normalize_url(target)
+    except (ValueError, httpx.InvalidURL) as exc:
+        console.print(f"[red][!] Invalid target: {escape(str(exc))}[/red]")
+        return 2
 
     target_hostname = urlsplit(
         url
     ).hostname
 
     http_intelligence = None
+    cve_intelligence = None
+    edge_waf_fingerprint = None
 
     # =========================================================
     # 1. FETCH MAIN TARGET
     # =========================================================
 
+    stage("HTTP: connecting to target")
     try:
-        response = fetch_url(
-            url,
+        response, transport = fetch_target(
+            target,
             timeout=args.timeout,
             follow_redirects=not args.no_redirect,
+            verify=not args.insecure,
         )
 
     except httpx.TimeoutException:
@@ -218,7 +260,17 @@ def main() -> int:
             f"[red][!] Request failed: "
             f"{escape(str(exc))}[/red]"
         )
+        if is_certificate_error(exc):
+            console.print(
+                "[yellow]Certificate verification failed. To inspect this "
+                "target anyway, rerun with --insecure. HTTPS remains encrypted, "
+                "but the HTTP client will not verify certificates.[/yellow]"
+            )
         return 3
+
+    except (ValueError, httpx.InvalidURL) as exc:
+        console.print(f"[red][!] Invalid target: {escape(str(exc))}[/red]")
+        return 2
 
     # =========================================================
     # 2. TARGET INFORMATION
@@ -229,6 +281,7 @@ def main() -> int:
         response.status_code,
         str(response.url),
     )
+    print_transport_info(transport)
 
     # =========================================================
     # 3. CORE: HTTP INFORMATION
@@ -244,6 +297,7 @@ def main() -> int:
 
 
     if http_intel_requested:
+        stage("HTTP: technology and metadata")
         http_intelligence = collect_http_intelligence(
             response
         )
@@ -252,14 +306,29 @@ def main() -> int:
             http_intelligence
         )
 
+    # =========================================================
+    # OPTIONAL: PASSIVE CVE INTELLIGENCE
+    # =========================================================
+
+    if cve_requested:
+        stage("CVE: mapping observed technology versions")
+        cve_intelligence = collect_cve_intelligence(
+            http_intelligence,
+            offline=getattr(args, "cve_offline", False),
+            cache_path=getattr(args, "cve_cache", None),
+            timeout=getattr(args, "cve_timeout", 5.0),
+            use_nvd=getattr(args, "cve_nvd", False),
+            nvd_timeout=getattr(args, "cve_timeout", 8.0),
+        )
+        print_cve_intelligence(cve_intelligence)
+
 
     # =========================================================
     # 4. CORE: SECURITY HEADERS
     # =========================================================
 
-    findings = analyze_headers(
-        response.headers
-    )
+    stage("HTTP: security headers")
+    findings = analyze_headers(response.headers, scheme=transport.scheme)
 
     score = calculate_score(
         findings
@@ -335,10 +404,11 @@ def main() -> int:
         or service_validation_requested
     )
 
-    if needs_tls_data:
+    if needs_tls_data and transport.tls_available:
+        stage("TLS: certificate and protocol inspection")
         try:
             tls_host, tls_port = parse_tls_endpoint(
-                target
+                str(response.url)
             )
 
             tls_result = probe_tls(
@@ -363,12 +433,15 @@ def main() -> int:
             ValueError,
             TLSProbeError,
         ) as exc:
+            transport.tls_status = "probe_failed"
+            transport.failure_reason = str(exc)
             console.print(
                 f"\n[red][!] TLS probe failed: "
                 f"{escape(str(exc))}[/red]"
             )
 
         else:
+            transport.tls_status = "inspected"
             if tls_requested:
                 print_tls_info(
                     tls_result,
@@ -386,6 +459,7 @@ def main() -> int:
     )
 
     if needs_dns_data:
+        stage("DNS: resolving hostnames")
 
         dns_limits: list[int] = []
 
@@ -497,6 +571,7 @@ def main() -> int:
     # =========================================================
 
     if dns_records_requested:
+        stage("DNS: records and intelligence")
 
         if not target_hostname:
             console.print(
@@ -576,6 +651,7 @@ def main() -> int:
 
 
     if service_validation_requested:
+        stage("Services: checking HTTP and HTTPS endpoints")
         service_limit = option_limit(
             args.services,
             25,
@@ -691,6 +767,7 @@ def main() -> int:
     # =========================================================
 
     if args.cookies or args.all_modules:
+        stage("HTTP: cookies")
 
         cookies = collect_http_cookies(
             response
@@ -707,6 +784,20 @@ def main() -> int:
         print_cookie_findings(
             cookie_findings
         )
+
+    # =========================================================
+    # OPTIONAL: EDGE / CDN / WAF FINGERPRINTING
+    # =========================================================
+
+    if edge_waf_requested or args.json or report_callback is not None:
+        if edge_waf_requested:
+            stage("HTTP: Edge / CDN / WAF fingerprinting")
+        edge_waf_fingerprint = fingerprint_edge_waf(
+            response=response,
+            cookies=cookies,
+        )
+        if edge_waf_requested:
+            print_edge_waf_fingerprint(edge_waf_fingerprint)
 
     # =========================================================
     # 7. PLAN WEB RESOURCE REQUESTS
@@ -749,11 +840,13 @@ def main() -> int:
     # =========================================================
 
     if resource_names:
+        stage("Web: known resources")
 
         web_resources = collect_web_resources(
             base_url=str(response.url),
             timeout=args.timeout,
             names=resource_names,
+            verify=not args.insecure,
         )
 
         web_analysis = analyze_web_resources(
@@ -905,6 +998,7 @@ def main() -> int:
     )
 
     if content_discovery_requested:
+        stage("Web: content discovery")
         passive_limit = (
             args.content
             if args.content is not None
@@ -951,6 +1045,7 @@ def main() -> int:
                     base_url=str(response.url),
                     candidates=web_analysis.candidates,
                     timeout=args.timeout,
+                    verify=not args.insecure,
                     max_candidates=passive_limit,
                     progress_callback=(
                         update_content_progress
@@ -995,6 +1090,7 @@ def main() -> int:
         path_started = (
             time.perf_counter()
         )
+        stage("Web: wordlist path discovery")
     
         try:
             with Progress(
@@ -1032,6 +1128,7 @@ def main() -> int:
                     base_url=str(response.url),
                     candidates=wordlist_candidates,
                     timeout=args.timeout,
+                    verify=not args.insecure,
                     concurrency=args.concurrency,
                     rate_limit=args.rate,
                     max_response_bytes=(
@@ -1120,8 +1217,10 @@ def main() -> int:
     # =========================================================
 
     if correlation_requested:
+        stage("Correlation: connecting collected evidence")
         correlation = correlate_recon_evidence(
             target=target_hostname or url,
+            transport=transport,
             tls_result=tls_result,
             dns_intelligence=dns_intelligence,
             dns_resolutions=dns_resolutions,
@@ -1129,6 +1228,7 @@ def main() -> int:
             service_probes=service_probes,
             redirect_chain=redirect_chain,
             http_intelligence=http_intelligence,
+            cve_intelligence=cve_intelligence,
         )
 
         print_correlation(
@@ -1140,10 +1240,11 @@ def main() -> int:
     # 14. JSON REPORT
     # =========================================================
 
-    if args.json:
+    if args.json or report_callback is not None:
 
         report_data = build_report_data(
             target=url,
+            transport=transport,
             final_url=str(response.url),
             status_code=response.status_code,
             metadata=http_metadata,
@@ -1168,15 +1269,24 @@ def main() -> int:
             service_probes=service_probes,
 
             correlation=correlation,
+            cve_intelligence=cve_intelligence,
+            edge_waf_fingerprint=edge_waf_fingerprint,
             findings=findings,
             score=score,
             grade=grade,
         )
 
-        write_json_report(
-            report_data,
-            args.json,
-        )
+        if report_callback is not None:
+            report_callback(report_data)
+
+    if args.json:
+        try:
+            write_json_report(report_data, args.json)
+        except OSError as exc:
+            console.print(
+                f"[red][!] Unable to save report: {escape(str(exc))}[/red]"
+            )
+            return 2
 
         console.print(
             f"\n[green][+] JSON report saved to "

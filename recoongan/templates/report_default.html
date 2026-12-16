@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>ReCoongan | {{ session.report_id }}</title>
+<style>{{ css | safe }}</style>
+</head>
+<body>
+{% macro detail(value) -%}
+  {% if value is mapping %}
+  <table class="detail"><tbody>{% for key, val in value.items() if key != 'body' and val is not mapping and (val is string or val is not sequence) %}<tr><th>{{ key }}</th><td>{{ detail(val) }}</td></tr>{% endfor %}</tbody></table>
+  {% for key, val in value.items() if key != 'body' and (val is mapping or (val is sequence and val is not string)) %}<h4>{{ key }}</h4>{{ detail(val) }}{% endfor %}
+  {% elif value is sequence and value is not string %}
+    {% if value and value[0] is mapping %}
+    <table class="records"><thead><tr>{% for key in value[0] if key != 'body' %}<th>{{ key }}</th>{% endfor %}</tr></thead><tbody>
+    {% for row in value %}<tr>{% for key in value[0] if key != 'body' %}<td>{{ detail(row.get(key)) }}</td>{% endfor %}</tr>{% endfor %}
+    </tbody></table>
+    {% else %}{% for val in value %}{{ detail(val) }}<br>{% else %}<span class="empty">Không có dữ liệu ghi nhận.</span>{% endfor %}{% endif %}
+  {% elif value is none %}<span class="empty">Chưa thu thập / không có giá trị.</span>
+  {% else %}{{ value }}{% endif %}
+{%- endmacro %}
+{% macro empty() %}<p class="empty">Chưa có dữ liệu. Xem trạng thái module để phân biệt bỏ qua, lỗi và không có kết quả.</p>{% endmacro %}
+{% for target in targets %}
+{% set c = target.context %}{% set d = target.data %}{% set results = target.results %}
+{% if session.settings.get('mode') == 'edge_config' %}
+{% set edge = d.edge_config %}
+<article class="target">
+<div class="eyebrow">RECOONGAN | OFFLINE CONFIGURATION REVIEW</div>
+<h1>Rà soát cấu hình WAF, CDN và Edge</h1>
+<p class="subtitle">{{ session.report_id }} · {{ exported_at | display_time }} · ReCoongan {{ session.version }}</p>
+<p class="notice">Nguồn dữ liệu là bản xuất cấu hình CloudFront do người dùng cung cấp. Báo cáo không xác minh trạng thái triển khai hoặc khả năng chặn lưu lượng của WAF.</p>
+<h2>CDN và AWS WAF</h2>
+<table><thead><tr><th>Thành phần</th><th>Cấu hình ghi nhận</th><th>Trường đối chiếu</th></tr></thead><tbody>
+<tr><td>CDN</td><td>{{ edge.provider }}</td><td>DistributionConfig</td></tr>
+<tr><td>Phân phối nội dung</td><td>{{ 'Bật' if edge.distribution_enabled else 'Tắt' }}</td><td>Enabled</td></tr>
+<tr><td>AWS WAF</td><td>{{ {'declared': 'Đã khai báo Web ACL', 'empty': 'Trường Web ACL để trống', 'unknown': 'Chưa đủ dữ liệu'}[edge.web_acl] }}</td><td>WebACLId</td></tr>
+</tbody></table>
+<h2>Liên kết hàm tại Edge</h2>
+<p>Đã đọc {{ edge.cache_behaviors }} quy tắc bộ nhớ đệm, bao gồm quy tắc mặc định. Một hàm có thể được liên kết nhiều lần.</p>
+<table><thead><tr><th>Dịch vụ</th><th>Số liên kết</th><th>Trường đối chiếu</th></tr></thead><tbody>
+{% for label, count, field in [('CloudFront Functions', edge.function_associations, 'FunctionAssociations'), ('Lambda@Edge', edge.lambda_associations, 'LambdaFunctionAssociations')] %}
+<tr><td>{{ label }}</td><td>{{ count if count is not none else 'Chưa đủ dữ liệu' }}</td><td>{{ field }}</td></tr>
+{% endfor %}
+</tbody></table>
+<p class="muted">Số 0 chỉ áp dụng cho những nhóm liên kết có đủ dữ liệu trong bản xuất. Báo cáo không lưu mã tài khoản, định danh tài nguyên hoặc địa chỉ máy chủ gốc.</p>
+</article>
+{% else %}
+<article class="target">
+<div class="eyebrow">RECOONGAN | WEB RECONNAISSANCE REPORT</div>
+<h1>Báo cáo Trinh sát &amp; Thu thập Thông tin Web</h1>
+<p class="subtitle">Tổng hợp bằng chứng từ phiên quét, theo mẫu báo cáo ReCoongan.</p>
+<table class="metadata"><colgroup><col class="label"><col class="value"><col class="label"><col class="value"></colgroup><tbody>
+<tr><th>Mục tiêu</th><td class="target-name" colspan="3">{{ c.target }}</td></tr>
+<tr><th>Mã báo cáo</th><td>{{ session.report_id }}</td><th>Trạng thái</th><td>{{ c.status }}</td></tr>
+<tr><th>Bắt đầu</th><td>{{ c.started_at | display_time }}</td><th>Kết thúc</th><td>{{ c.finished_at | display_time }}</td></tr>
+<tr><th>Phiên bản</th><td>recoongan {{ session.version }}</td><th>Người thực hiện</th><td>Chưa cung cấp</td></tr>
+<tr><th>Chế độ</th><td>{{ 'Tự động (--auto)' if session.settings.get('auto') else 'Tương tác từng bước' }}</td><th>Phân loại tài liệu</th><td>Chưa xác định</td></tr>
+<tr><th>Timeout / TLS</th><td colspan="3">{{ session.settings.get('timeout', 'Chưa đặt') }} giây / Bỏ qua xác minh chứng chỉ HTTP: {{ session.settings.get('insecure', false) }}. Module TLS vẫn kiểm tra trust khi được chạy.</td></tr>
+</tbody></table>
+<p class="notice">Phạm vi: dữ liệu phản ánh trạng thái tại thời điểm quét. Tên miền từ chứng chỉ là ứng viên; dấu hiệu công nghệ chưa chứng minh phiên bản hay lỗ hổng. Service chỉ kiểm tra HTTP/80 và HTTPS/443. Điểm số chỉ đánh giá HTTP security headers.</p>
+{% if c.error %}<p class="notice">Lỗi kết nối: {{ c.error }}</p>{% endif %}
+{% if session.interrupted %}<p class="notice">Phiên quét đã bị ngắt. Báo cáo chứa dữ liệu thu thập được trước thời điểm dừng.</p>{% endif %}
+<h2>1. Tóm tắt Tổng quan (Executive Summary)</h2>
+<p>URL cuối: {{ d.get('final_url', 'Chưa thu thập') }}. HTTP: {{ d.get('status_code', 'Chưa thu thập') }}.
+Điểm headers: {{ d.get('score', 'Chưa đánh giá') }} / 100; hạng {{ d.get('grade', 'Chưa đánh giá') }}.</p>
+<table><thead><tr><th>Hạng mục Trinh sát</th><th style="width:15%">Số lượng</th><th>Ghi chú tóm tắt</th></tr></thead><tbody>
+<tr><td>Tên miền phụ phát hiện</td><td>{{ target.counts.subdomains }}</td><td>Hostname ứng viên nằm dưới tên miền mục tiêu.</td></tr>
+<tr><td>IP &amp; dịch vụ</td><td>{{ target.counts.ips }} / {{ target.counts.services }}</td><td>IP phân giải / HTTP endpoint có phản hồi.</td></tr>
+<tr><td>Công nghệ Web</td><td>{{ target.counts.technologies }}</td><td>Số dấu hiệu nhận diện, không phải số sản phẩm xác nhận.</td></tr>
+<tr><td>Đường dẫn &amp; endpoint</td><td>{{ target.counts.paths }}</td><td>URL tìm thấy, chuyển hướng hoặc có bảo vệ; đã loại soft-404.</td></tr>
+<tr><td>Cấu hình cần xem xét</td><td>{{ target.counts.findings }}</td><td>Ghi nhận từ các module đã chạy.</td></tr>
+</tbody></table>
+<p class="muted">Số 0 không khẳng định không tồn tại nếu module chưa chạy.</p>
+<table><thead><tr><th style="width:28%">Module / Pha</th><th style="width:17%">Trạng thái</th><th>Flag / Ghi chú</th></tr></thead><tbody>
+{% for step in c.steps %}<tr><td>{{ step.title }} ({{ step.phase }})</td><td class="status">{{ step.status }}</td><td>{{ step.flags }}{% if step.note %}<br>{{ step.note }}{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+<h2>2. Thông tin Tên miền &amp; Hạ tầng DNS</h2>
+<table class="metadata"><colgroup><col class="label"><col class="value"><col class="label"><col class="value"></colgroup><tbody><tr><th>Registrar</th><td>Chưa thu thập</td><th>ASN / Tổ chức</th><td>Chưa thu thập</td></tr><tr><th>IP ghi nhận</th><td>{{ target.ips | join(', ') or 'Chưa thu thập' }}</td><th>WAF / CDN</th><td>{{ results.edge_waf_fingerprint.primary_provider or 'Không phát hiện dấu hiệu rõ ràng' }}</td></tr></tbody></table>
+{% if d.get('dns_intelligence') %}
+<table><thead><tr><th>Host / Loại</th><th>Giá trị bản ghi</th><th>TTL / Ghi chú</th></tr></thead><tbody>{% for record in d.dns_intelligence.records %}<tr><td>{{ record.hostname }}<br>{{ record.record_type }}</td><td>{{ record['values'] | join('\n') }}</td><td>TTL: chưa thu thập<br>{{ record.error or '' }}</td></tr>{% endfor %}</tbody></table>
+{% for key, value in d.dns_intelligence.items() if key != 'records' %}<h3>{{ key }}</h3>{{ detail(value) }}{% endfor %}{% else %}{{ empty() }}{% endif %}
+<h2>3. Khám phá Tên miền phụ &amp; Hostname ứng viên</h2>
+<p class="muted">Nguồn chứng chỉ có thể chứa hostname ngoài mục tiêu. Không suy luận hostname đang hoạt động chỉ từ SAN.</p>
+{% if d.get('hostname_candidates') %}{{ detail(d.hostname_candidates) }}{% endif %}
+{% if d.get('dns_resolutions') %}{{ detail(d.dns_resolutions) }}{% else %}{{ empty() }}{% endif %}
+<h2>4. Kiểm tra Dịch vụ HTTP/HTTPS (Service Discovery)</h2>
+{% if d.get('service_probes') %}<table><thead><tr><th>Host / Cổng</th><th>Giao thức / HTTP</th><th>URL / Lỗi</th></tr></thead><tbody>{% for row in d.service_probes %}<tr><td>{{ row.hostname }}:{{ row.port }}</td><td>{{ row.scheme }} / {{ row.status_code or 'Không nhận phản hồi' }}</td><td>{{ row.final_url or row.error }}</td></tr>{% endfor %}</tbody></table>{% else %}{{ empty() }}{% endif %}
+<h2>5. Nhận diện Công nghệ Web (Technology Fingerprinting)</h2>
+{% if target.technologies %}<table><thead><tr><th>Danh mục / Thành phần</th><th>Độ tin cậy</th><th>Bằng chứng</th></tr></thead><tbody>{% for row in target.technologies %}<tr><td>{{ row.category }} / {{ row.name }}</td><td>{{ row.confidence }}</td><td>{{ row.evidence }}</td></tr>{% endfor %}</tbody></table>{% else %}{{ empty() }}{% endif %}
+{% if d.get('http_intelligence') %}<h3>API, xác thực và metadata</h3>{% for key in ['api_indicators', 'auth_surface', 'metadata'] %}{% if d.http_intelligence.get(key) %}<h4>{{ key }}</h4>{{ detail(d.http_intelligence[key]) }}{% endif %}{% endfor %}{% endif %}
+<h3>Passive CVE Intelligence</h3>
+{% if d.get('cve_intelligence') %}
+<p class="muted">Kết quả CVE chỉ dựa trên phiên bản quan sát được, không xác nhận khả năng khai thác.</p>
+{% if d.cve_intelligence.candidates %}<table><thead><tr><th>CVE</th><th>Công nghệ / phiên bản</th><th>Mức độ</th><th>Độ tin cậy</th><th>Tóm tắt</th></tr></thead><tbody>{% for row in d.cve_intelligence.candidates %}<tr><td>{{ row.cve_id }}</td><td>{{ row.product }} {{ row.version }}</td><td>{{ row.severity or 'Chưa có' }}{% if row.cvss %} / {{ row.cvss }}{% endif %}</td><td>{{ row.confidence }}</td><td>{{ row.summary }}</td></tr>{% endfor %}</tbody></table>{% else %}{{ empty() }}{% endif %}
+<p class="muted">Chế độ {{ d.cve_intelligence.mode }} · OSV {{ d.cve_intelligence.lookup_status }} · NVD {{ d.cve_intelligence.get('nvd_status', 'Chưa có dữ liệu') }}</p>
+{% else %}<p class="empty">Chưa bật module CVE.</p>{% endif %}
+<section class="edge-waf-section">
+  <h2>Edge / CDN / WAF Identification</h2>
+  <p><strong>Tổng quan:</strong> {{ results.edge_waf_fingerprint.summary }}</p>
+
+  {% if results.edge_waf_fingerprint.matches %}
+  <table>
+    <thead>
+      <tr>
+        <th>Provider</th>
+        <th>Category</th>
+        <th>Confidence</th>
+        <th>Evidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in results.edge_waf_fingerprint.matches %}
+      <tr>
+        <td>{{ item.provider }}</td>
+        <td>{{ item.category }}</td>
+        <td>{{ item.confidence }}% ({{ item.confidence_level }})</td>
+        <td>
+          <ul>
+            {% for ev in item.evidence %}
+            <li>{{ ev }}</li>
+            {% endfor %}
+          </ul>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Không ghi nhận dấu hiệu Edge/CDN/WAF từ dữ liệu phản hồi hiện có.</p>
+  {% endif %}
+</section>
+<h2>6. Khám phá Đường dẫn &amp; Tài nguyên</h2>
+{% if target.paths %}<table><thead><tr><th style="width:44%">Đường dẫn / URL</th><th style="width:16%">HTTP / Bytes</th><th>Phân loại / Nguồn</th></tr></thead><tbody>{% for row in target.paths %}<tr><td>{{ row.url }}</td><td>{{ row.status_code }} / {{ row.content_length }}</td><td>{{ row.classification }}<br>{{ row.source }}<br>{{ row.error or '' }}</td></tr>{% endfor %}</tbody></table>{% else %}{{ empty() }}{% endif %}
+{% for key in ['web_resources', 'web_analysis', 'url_candidates', 'configuration', 'candidate_count'] %}{% if key in d %}<h3>{{ key }}</h3>{{ detail(d[key]) }}{% endif %}{% endfor %}
+<h2>7. Cấu hình Bảo mật HTTP Headers &amp; SSL/TLS</h2>
+{% if d.get('findings') %}<table><thead><tr><th>HTTP Security Header</th><th style="width:15%">Trạng thái</th><th>Giá trị / Ghi chú</th></tr></thead><tbody>{% for row in d.findings %}<tr><td>{{ row.header }}</td><td>{{ row.status }}</td><td>{{ row.evidence }}<br>{{ row.note }}</td></tr>{% endfor %}</tbody></table>{% else %}{{ empty() }}{% endif %}
+<h3>Transport &amp; Chứng chỉ SSL/TLS</h3>
+{{ detail(d.get('transport')) }}{% if d.get('tls') %}{{ detail(d.tls) }}{% else %}<p class="empty">Chưa có kết quả kiểm tra chứng chỉ. HTTP thuần không sử dụng TLS.</p>{% endif %}
+<h3>Cookie Security &amp; Redirect Chain</h3>
+{% for key in ['cookies', 'cookie_findings', 'redirect_chain', 'http'] %}{% if key in d %}<h3>{{ key }}</h3>{{ detail(d[key]) }}{% endif %}{% endfor %}
+<h2>8. Nhận định &amp; Bước tiếp theo (Findings &amp; Recommendations)</h2>
+<p>Các ghi nhận dưới đây cần được đối chiếu với cấu hình và bối cảnh triển khai. Chưa xác nhận khả năng khai thác.</p>
+{% if target.findings %}<table><thead><tr><th>Kiểm tra / Mức độ</th><th>Bằng chứng</th><th>Nhận định để rà soát</th></tr></thead><tbody>{% for row in target.findings %}<tr><td>{{ row.get('header', row.get('check', '')) }}<br>{{ row.severity }} / {{ row.status }}</td><td>{{ row.evidence }}</td><td>{{ row.note }}</td></tr>{% endfor %}</tbody></table>{% else %}{{ empty() }}{% endif %}
+{% if d.get('correlation') %}<h3>Liên kết bằng chứng giữa các module</h3>{{ detail(d.correlation) }}{% endif %}
+<p>Ưu tiên xác minh các ghi nhận HIGH, hoàn tất những module bị lỗi hoặc bỏ qua khi cần, và kiểm tra lại sau khi điều chỉnh cấu hình.</p>
+<div class="signoff">Người lập báo cáo: Chưa cung cấp<br>Ngày xuất báo cáo: {{ exported_at | display_time }}</div>
+</article>
+{% endif %}
+{% endfor %}
+<!-- Complete normalized evidence is retained in the HTML, including raw resource bodies. -->
+<script type="application/json" id="scan-context">{{ session | tojson }}</script>
+</body>
+</html>

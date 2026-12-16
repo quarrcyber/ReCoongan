@@ -12,6 +12,8 @@ from .models import (
     ReconRelationship,
     RedirectHop,
     TLSResult,
+    TransportInfo,
+    CVEIntelligence,
 )
 
 
@@ -723,8 +725,21 @@ def correlate_recon_evidence(
     service_probes: list[HostServiceProbe],
     redirect_chain: list[RedirectHop],
     http_intelligence: HTTPIntelligence | None,
+    transport: TransportInfo | None = None,
+    cve_intelligence: CVEIntelligence | None = None,
 ) -> ReconCorrelation:
     relationships: list[ReconRelationship] = []
+
+    if transport is not None:
+        for plaintext_url in transport.plaintext_urls:
+            _add_relationship(
+                relationships,
+                source=target,
+                target=plaintext_url,
+                relationship_type="plaintext-http-exposure",
+                confidence="high",
+                evidence="HTTP response observed without TLS on this connection",
+            )
 
     _correlate_tls_sans(
         target=target,
@@ -759,6 +774,20 @@ def correlate_recon_evidence(
         http_intelligence=http_intelligence,
         relationships=relationships,
     )
+
+    if cve_intelligence is not None:
+        for candidate in cve_intelligence.candidates:
+            _add_relationship(
+                relationships,
+                source=f"{candidate.product} {candidate.version}",
+                target=candidate.cve_id,
+                relationship_type="potential-cve-exposure",
+                confidence=candidate.confidence,
+                evidence=(
+                    f"Observed via {candidate.evidence_source}; "
+                    "passive version mapping, potential only"
+                ),
+            )
 
     return ReconCorrelation(
         target=target,

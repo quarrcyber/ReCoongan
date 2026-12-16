@@ -274,6 +274,7 @@ def discover_content(
     timeout: float = 10.0,
     max_candidates: int = 30,
     progress_callback: ProgressCallback | None = None,
+    verify: bool = True,
 ) -> list[ContentProbe]:
     same_host_candidates = [
         candidate
@@ -300,6 +301,7 @@ def discover_content(
         with httpx.Client(
             timeout=timeout,
             follow_redirects=False,
+            verify=verify,
         ) as client:
 
             # ---------------------------------------------

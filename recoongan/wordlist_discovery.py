@@ -1102,6 +1102,7 @@ async def _probe_candidate_batch(
     progress_callback: ProgressCallback | None,
     completed_count: int,
     total_count: int,
+    result_callback: Callable[[ContentProbe], None] | None = None,
 ) -> tuple[list[ContentProbe], int]:
     """Probe one batch of candidates with the configured workers."""
 
@@ -1147,6 +1148,8 @@ async def _probe_candidate_batch(
                     results.append(
                         result
                     )
+                    if result_callback is not None:
+                        result_callback(result)
 
                 completed += 1
 
@@ -1206,6 +1209,8 @@ async def discover_wordlist_paths_async(
     max_response_size: int | None = None,
     depth_limit: int = 0,
     progress_callback: ProgressCallback | None = None,
+    verify: bool = True,
+    result_callback: Callable[[ContentProbe], None] | None = None,
 ) -> list[ContentProbe]:
     """Probe wordlist candidates concurrently and return only real paths."""
 
@@ -1264,6 +1269,7 @@ async def discover_wordlist_paths_async(
         timeout=timeout_config,
         follow_redirects=False,
         limits=limits,
+        verify=verify,
     ) as client:
         if progress_callback:
             progress_callback(
@@ -1342,6 +1348,7 @@ async def discover_wordlist_paths_async(
                     progress_callback=progress_callback,
                     completed_count=completed,
                     total_count=planned_total,
+                    result_callback=result_callback,
                 )
             )
 
@@ -1424,10 +1431,12 @@ def discover_wordlist_paths(
     depth_limit: int = 0,
 
     progress_callback: ProgressCallback | None = None,
+    verify: bool = True,
 ) -> list[ContentProbe]:
 
     """Synchronous wrapper for the CLI application."""
 
+    partial_results: list[ContentProbe] = []
     try:
         return asyncio.run(
             discover_wordlist_paths_async(
@@ -1441,12 +1450,14 @@ def discover_wordlist_paths(
                 max_response_size=max_response_size,
                 depth_limit=depth_limit,
                 progress_callback=progress_callback,
+                verify=verify,
+                result_callback=partial_results.append,
             )
         )
 
     except KeyboardInterrupt as exc:
         raise PathDiscoveryInterrupted(
-            [],
+            partial_results,
         ) from exc
 
 

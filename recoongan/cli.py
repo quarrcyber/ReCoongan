@@ -1,79 +1,93 @@
 import argparse
-import os
+import math
 import sys
 from pathlib import Path
-#color
-YELLOW = "\033[33m"
-RESET = "\033[0m"
+
+import httpx
+
+from .network import normalize_url
 
 
-def color_help_enabled() -> bool:
-    """Return whether ANSI colors should be used in CLI help output."""
-    return (
-        sys.stdout.isatty()
-        and os.environ.get("NO_COLOR") is None
-    )
+START_USAGE = (
+    "  recoongan start <target>\n"
+    "  recoongan start <target> --auto\n"
+    "  recoongan start --targets-file targets.txt\n"
+    "  recoongan start --edge-config cloudfront.json  (offline)\n"
+)
+START_HELP = (
+    "ReCoongan  |  Automated start\n\n"
+    + START_USAGE
+    + "\nReports: --format pdf (default) or --format json\n"
+    "Automation is the default. --auto is optional.\n"
+)
+ROOT_HELP = START_HELP + "Legacy CLI: recoongan <target> [flags]\n"
 
 
-def yellow_text(
-    value: str,
-) -> str:
-    """Color text yellow when help colors are enabled."""
-    if not color_help_enabled():
-        return value
+class MinimalArgumentParser(argparse.ArgumentParser):
+    """Show a short guide for both help and invalid arguments."""
 
-    return (
-        f"{YELLOW}"
-        f"{value}"
-        f"{RESET}"
-    )
+    def format_help(self) -> str:
+        return self.description
+
+    def error(self, message: str) -> None:
+        self.exit(2, f"Error: {message}\n\n{START_USAGE}")
 
 
-class ReconnganHelpFormatter(
-    argparse.RawDescriptionHelpFormatter
-):
-    """Argparse formatter with yellow section headings."""
+def path_value(value: str) -> Path:
+    # Accept paths pasted from Explorer with enclosing quotes.
+    return Path(value.strip().strip('"')).expanduser()
 
-    COLORED_SECTIONS = {
-        "Positional arguments",
-        "Options",
-        "Network options",
-        "Reconnaissance modules",
-        "Output and policy",
-    }
 
-    def start_section(
-        self,
-        heading: str | None,
-    ) -> None:
-        if heading in self.COLORED_SECTIONS:
-            heading = yellow_text(
-                heading
-            )
+def validate_target(value: str) -> bool | str:
+    try:
+        value = value.strip()
+        if value.startswith("-"):
+            return "The target must not start with '-'."
+        if any(character.isspace() for character in value):
+            return "URLs must not contain whitespace; use %20 in paths."
+        parsed = httpx.URL(normalize_url(value))
+        if not parsed.host:
+            return "Enter a valid URL, domain or IP address."
+        if parsed.username or parsed.password:
+            return "Do not include credentials in the URL."
+    except (ValueError, httpx.InvalidURL) as exc:
+        return str(exc)
+    return True
 
-        super().start_section(
-            heading
-        )
 
-    def _format_usage(
-        self,
-        usage: str | None,
-        actions: list[argparse.Action],
-        groups: list[argparse._MutuallyExclusiveGroup],
-        prefix: str | None,
-    ) -> str:
-        if prefix is None:
-            prefix = yellow_text(
-                "Usage:"
-            ) + " "
+def read_targets(path: Path) -> list[str]:
+    """Validate the entire UTF-8 file before any target is scanned."""
+    if path.stat().st_size > 1_048_576:
+        raise ValueError("The target file must be 1 MiB or smaller.")
+    targets: list[str] = []
+    seen: set[str] = set()
+    with path.open(encoding="utf-8-sig") as lines:
+        for line_number, line in enumerate(lines, 1):
+            value = line.strip()
+            if not value or value.startswith("#"):
+                continue
+            valid = validate_target(value)
+            if valid is not True:
+                raise ValueError(f"Line {line_number}: {valid}")
+            # Preserve an explicit scheme versus a bare target: fallback differs.
+            if value not in seen:
+                seen.add(value)
+                targets.append(value)
+            if len(targets) > 100:
+                raise ValueError("Each session supports up to 100 targets.")
+    if not targets:
+        raise ValueError("The file contains no targets.")
+    return targets
 
-        return super()._format_usage(
-            usage,
-            actions,
-            groups,
-            prefix,
-        )
-#main
+
+def ask(question):
+    # Let the entry point handle Ctrl+C / Ctrl+D consistently.
+    answer = question.unsafe_ask()
+    if answer is None:
+        raise EOFError
+    return answer
+
+
 def positive_int(value: str) -> int:
     try:
         number = int(value)
@@ -101,7 +115,7 @@ def positive_float(
             "must be a number"
         ) from exc
 
-    if number <= 0:
+    if not math.isfinite(number) or number <= 0:
         raise argparse.ArgumentTypeError(
             "must be greater than 0"
         )
@@ -224,39 +238,27 @@ def extension_list(
         extensions
     )
 
-def parse_args():
-    parser = argparse.ArgumentParser(
+def parse_args(argv: list[str] | None = None):
+    requested = sys.argv[1:] if argv is None else argv
+    parser = MinimalArgumentParser(
         prog="recoongan",
-        description=(
-            "Evidence-driven HTTP security "
-            "reconnaissance scanner"
-        ),
-        epilog=(
-            "Examples:\n"
-            "  recoongan example.com\n"
-            "  recoongan example.com --dns\n"
-            "  recoongan example.com --target-ip\n"
-            "  recoongan example.com --check-tls\n"
-            "  recoongan example.com --check-cookies\n"
-            "  recoongan example.com --known-files\n"
-            "  recoongan example.com --show-redirects\n"
-            "  recoongan example.com --show-sitemap\n"
-            "  recoongan example.com --show-security-txt\n"
-            "  recoongan example.com --discover-content\n"
-            "  recoongan example.com --discover-paths paths.txt\n"
-            "  recoongan example.com --save-report report.json\n"
-            "  recoongan example.com --all"
-        ),
-        formatter_class=ReconnganHelpFormatter,
+        description=ROOT_HELP,
     )
 
-    # =========================================================
-    # TARGET
-    # =========================================================
+    if not requested and sys.stdin.isatty() and sys.stdout.isatty():
+        parser.print_help()
+        parser.exit()
 
     parser.add_argument(
         "target",
+        nargs="?",
         help="Target URL or domain to scan",
+    )
+    parser.add_argument(
+        "-i",
+        "--interactive",
+        action="store_true",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "-v",
@@ -273,8 +275,17 @@ def parse_args():
     )
 
     network_group.add_argument(
+        "--insecure",
+        action="store_true",
+        help=(
+            "Disable certificate verification for HTTP requests, redirects, "
+            "and discovery. TLS inspection still checks certificate trust."
+        ),
+    )
+
+    network_group.add_argument(
         "--timeout",
-        type=float,
+        type=positive_float,
         default=10.0,
         metavar="SECONDS",
         help="Request timeout in seconds (default: 10)",
@@ -379,6 +390,17 @@ def parse_args():
         help=(
             "Inspect HTTP technology hints, API indicators, "
             "authentication surface, and interesting metadata."
+        ),
+    )
+
+    recon_group.add_argument(
+        "--detect-edge",
+        "--waf-intel",
+        dest="edge_waf",
+        action="store_true",
+        help=(
+            "Passively identify CDN, Edge, and WAF providers "
+            "from collected HTTP headers, cookies, and response body."
         ),
     )
 
@@ -546,6 +568,44 @@ def parse_args():
     )
 
     recon_group.add_argument(
+        "--cve",
+        action="store_true",
+        help=(
+            "Map observed technology versions to potential CVEs through "
+            "the OSV API. This is passive and sends no exploit payloads."
+        ),
+    )
+    recon_group.add_argument(
+        "--cve-offline",
+        action="store_true",
+        help=(
+            "Use only the local OSV SQLite cache for CVE mapping; implies --cve."
+        ),
+    )
+    recon_group.add_argument(
+        "--cve-nvd",
+        action="store_true",
+        help=(
+            "Enrich passive CVE results with the online NVD 2.0 API. "
+            "Network failures are recorded and do not fail the scan."
+        ),
+    )
+    recon_group.add_argument(
+        "--cve-cache",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="OSV SQLite cache path (default: ~/.cache/recoongan/cve.sqlite3).",
+    )
+    recon_group.add_argument(
+        "--cve-timeout",
+        type=positive_float,
+        default=5.0,
+        metavar="SECONDS",
+        help="Timeout for each OSV lookup (default: 5).",
+    )
+
+    recon_group.add_argument(
         "--all",
         dest="all_modules",
         action="store_true",
@@ -567,6 +627,7 @@ def parse_args():
 
     output_group.add_argument(
         "--save-report",
+        "--json",
         dest="json",
         metavar="FILE",
         help=(
@@ -593,7 +654,12 @@ def parse_args():
         ),
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(requested)
+
+    if args.interactive:
+        parser.error("Interactive input is disabled.")
+    elif args.target is None:
+        parser.error("A target is required.")
 
     if args.extensions and args.wordlist is None:
         parser.error(
