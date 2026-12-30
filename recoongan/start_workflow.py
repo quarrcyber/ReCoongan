@@ -67,18 +67,48 @@ def new_target(target, *, include_cve=False):
     ])
 
 
-def collect_targets(target=None):
+def _prompt_targets_non_tty(*, force_file: bool = False) -> list[str]:
+    """Read a target or targets-file path from non-TTY stdin (pipes/scripts)."""
+    if not sys.stdin or sys.stdin.closed:
+        raise ValueError("start requires a target or --targets-file.")
+    raw = sys.stdin.readline()
+    if not raw:
+        raise ValueError("start requires a target or --targets-file.")
+    value = raw.strip()
+    if not value:
+        raise ValueError("start requires a target or --targets-file.")
+    if force_file:
+        return read_targets(resolve_local_file(value))
+    try:
+        candidate = resolve_local_file(value)
+    except (OSError, ValueError):
+        candidate = None
+    if candidate is not None:
+        return read_targets(candidate)
+    valid = validate_target(value)
+    if valid is not True:
+        raise ValueError(valid)
+    return [value]
+
+
+def collect_targets(target=None, *, force_file: bool = False):
     if target is not None:
         valid = validate_target(target)
         if valid is not True:
             raise ValueError(valid)
         return [target.strip()]
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return _prompt_targets_non_tty(force_file=force_file)
+
     import questionary
 
-    source = ask(questionary.select("How would you like to enter targets?", choices=[
-        questionary.Choice("A single URL / domain / IP address", "single"),
-        questionary.Choice("A targets.txt file with one target per line", "file"),
-    ]))
+    if force_file:
+        source = "file"
+    else:
+        source = ask(questionary.select("How would you like to enter targets?", choices=[
+            questionary.Choice("A single URL / domain / IP address", "single"),
+            questionary.Choice("A targets.txt file with one target per line", "file"),
+        ]))
     if source == "single":
         return [ask(questionary.text("Target:", validate=validate_target)).strip()]
 
@@ -319,9 +349,14 @@ def run_start(console, target=None, *, runner_factory=StepRunner, auto=None, tar
     if auto is not None:
         console.print("Automated mode: recon modules, passive CVE mapping, wordlist discovery and report export. Ctrl+C saves partial results.")
     try:
-        if auto is not None and target is None and not targets_file:
-            raise ValueError("start requires a target or --targets-file")
-        targets = read_targets(resolve_local_file(targets_file)) if targets_file else collect_targets(target)
+        if targets_file is not None:
+            targets = (
+                read_targets(resolve_local_file(targets_file))
+                if str(targets_file).strip()
+                else collect_targets(force_file=True)
+            )
+        else:
+            targets = collect_targets(target)
         wordlist_path = None
         if auto is None:
             import questionary
@@ -417,12 +452,9 @@ def start_main(argv, console):
         prog="recoongan start",
         description=START_HELP,
     )
-    if not argv and sys.stdin.isatty() and sys.stdout.isatty():
-        parser.print_help()
-        parser.exit()
     parser.add_argument("target", nargs="?")
     parser.add_argument("--auto", action="store_true")
-    parser.add_argument("--targets-file")
+    parser.add_argument("--targets-file", nargs="?", const="", default=None)
     parser.add_argument("--edge-config", metavar="FILE")
     parser.add_argument("--insecure", action="store_true")
     parser.add_argument("--timeout", type=positive_float)
@@ -449,8 +481,6 @@ def start_main(argv, console):
         return review_edge_config(args.edge_config, args.report_format, console)
     if args.target is not None and args.targets_file is not None:
         parser.error("Use either target or --targets-file, not both.")
-    if not (args.target or "").strip() and not (args.targets_file or "").strip():
-        parser.error("start requires a target or --targets-file.")
     return run_start(console, args.target, targets_file=args.targets_file,
                      auto=AutoOptions(timeout=args.timeout or 10.0, insecure=args.insecure,
                                       wordlist=args.wordlist, extensions=args.extensions or (),

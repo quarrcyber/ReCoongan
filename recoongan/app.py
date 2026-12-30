@@ -484,12 +484,6 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
                 50
             )
 
-
-        if correlation_requested or args.all_modules:
-            dns_limits.append(
-                50
-            )
-
         dns_limit = max(
             dns_limits,
             default=50,

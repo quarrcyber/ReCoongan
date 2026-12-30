@@ -366,6 +366,10 @@ def build_report_data(
             if http_intelligence is not None
             else None
         ),
+        "redirect_chain": [
+            asdict(hop)
+            for hop in redirect_chain
+        ],
         "tls": (
             asdict(tls_result)
             if tls_result is not None

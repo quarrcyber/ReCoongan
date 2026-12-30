@@ -9,10 +9,11 @@ from .network import normalize_url
 
 
 START_USAGE = (
-    "  recoongan start <target>\n"
-    "  recoongan start <target> --auto\n"
-    "  recoongan start --targets-file targets.txt\n"
-    "  recoongan start --edge-config cloudfront.json  (offline)\n"
+    "  recoongan start                         (prompt for target or targets file)\n"
+    "  recoongan start --auto                  (same automated flow; prompt for target)\n"
+    "  recoongan start <target>                (optional inline target)\n"
+    "  recoongan start --targets-file [FILE]   (optional inline or prompted targets file)\n"
+    "  recoongan start --edge-config FILE      (offline CloudFront/WAF review)\n"
 )
 START_HELP = (
     "ReCoongan  |  Automated start\n\n"

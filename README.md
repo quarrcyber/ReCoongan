@@ -54,19 +54,24 @@ With a single command — **`recoongan start <target>`** — ReCoongan executes 
 
 ## Highlight: One-Command Automated Reconnaissance (`recoongan start`)
 
-`recoongan start` is designed for **zero-prompt, repeatable reconnaissance**. Give it a single URL/domain/IP or a batch `targets.txt` file, and it orchestrates the entire workflow automatically:
+`recoongan start` is designed for **streamlined, repeatable reconnaissance**. Run `recoongan start` (or `recoongan start --auto`) and choose a single URL/domain/IP or a `targets.txt` file right after launch — or pass a target inline for unattended scripting:
 
 ```powershell
-# Windows (PowerShell or CMD)
+# Windows (PowerShell or CMD) — prompts for target or targets file after start
+.\recoongan.cmd start
+.\recoongan.cmd start --auto
+.\recoongan.cmd start --format json
+
+# Optional inline target or targets file
 .\recoongan.cmd start https://example.com
-.\recoongan.cmd start --targets-file targets.txt
-.\recoongan.cmd start https://example.com --format json
+.\recoongan.cmd start --targets-file targets.txt --format json
 ```
 
 ```bash
 # Linux / macOS
+recoongan start
+recoongan start --auto --format json
 recoongan start https://example.com
-recoongan start --targets-file targets.txt --format json
 ```
 
 ### Automated Pipeline Architecture
@@ -193,11 +198,14 @@ python -m playwright install chromium
 ### 1. Automated Workflow (`recoongan start`)
 
 ```powershell
-# Full automated scan -> HTML + PDF report in .\reports\
-.\recoongan.cmd start https://example.com
+# Launch and enter a single target or targets.txt file interactively -> HTML + PDF report in .\reports\
+.\recoongan.cmd start
+.\recoongan.cmd start --auto
+.\recoongan.cmd start --format json
 
-# Full automated scan -> JSON session report
-.\recoongan.cmd start https://example.com --format json
+# Optional: pass target or targets file inline directly
+.\recoongan.cmd start https://example.com
+.\recoongan.cmd start --targets-file targets.txt --format pdf
 
 # Self-signed lab target with custom wordlist, extensions, recursion, and rate limit
 .\recoongan.cmd start https://localhost:8443 --insecure --wordlist ".\wordlist-congan\wps-list.txt" -x php,json --depth 1 --rate 10
@@ -205,9 +213,6 @@ python -m playwright install chromium
 # Enrich passive CVE lookup with NVD 2.0 or run strictly from local OSV cache
 .\recoongan.cmd start https://example.com --cve-nvd
 .\recoongan.cmd start https://example.com --cve-offline
-
-# Multi-target batch session (UTF-8 file, up to 100 targets, '#' comments supported)
-.\recoongan.cmd start --targets-file targets.txt --format pdf
 
 # Offline AWS CloudFront / WAF configuration review
 .\recoongan.cmd start --edge-config examples\cloudfront.json
