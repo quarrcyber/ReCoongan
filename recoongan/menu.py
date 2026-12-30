@@ -19,6 +19,23 @@ from rich.markup import escape
 from rich.table import Table
 
 from .branding import print_recoongan_banner
+from .ui import (
+    C_HIGH,
+    C_LOW,
+    C_MEDIUM,
+    C_MUTED,
+    C_PRIMARY,
+    C_SUCCESS,
+    C_TEXT,
+    format_exec_status,
+    format_http_status,
+    grade_color,
+    make_kv_table,
+    make_table,
+    render_muted_note,
+    render_phase_header,
+    safe,
+)
 from .cli import (
     ask, parse_args, path_value, positive_float, positive_int, read_targets,
     validate_target, wordlist_limit_int,
@@ -227,29 +244,37 @@ def collect_plan(console: Console) -> ScanPlan:
 
 
 def preview_plan(plan: ScanPlan, console: Console) -> None:
-    table = Table(title="Scan configuration", show_header=False)
-    table.add_column("Setting", style="bold")
-    table.add_column("Value", overflow="fold")
-    table.add_row("Profile", PROFILES[plan.profile][0])
+    render_phase_header(console, None, "SCAN CONFIGURATION")
+    rows: list[tuple[str, str]] = [("Profile", f"[bold {C_TEXT}]{escape(PROFILES[plan.profile][0])}[/bold {C_TEXT}]")]
     for index, target in enumerate(plan.targets, 1):
-        table.add_row(f"Target {index}", escape(target))
+        rows.append((f"Target {index}", f"[{C_TEXT}]{safe(target, single_line=True)}[/{C_TEXT}]"))
     args = parse_args([plan.targets[0], *plan.options])
     selected = [label for label, flag in MODULES if flag in plan.options]
-    table.add_row("Modules", "All available modules (excluding wordlist discovery)"
-                  if args.all_modules else escape("\n".join(selected) or "HTTP and security headers"))
-    table.add_row("Timeout", f"{args.timeout:g} seconds per request")
-    table.add_row("Redirects", "Do not follow" if args.no_redirect else "Follow")
-    table.add_row("HTTPS certificates", "Skip verification when fetching" if args.insecure else "Verify")
-    table.add_row("Passive CVE mapping", "NVD + OSV lookup" if args.cve_nvd else ("OSV online lookup" if args.cve else "Disabled"))
-    table.add_row("Report format", plan.report_format or "None")
+    rows.append((
+        "Modules",
+        "All available modules (excluding wordlist discovery)"
+        if args.all_modules
+        else (escape(", ".join(selected)) or "HTTP and security headers"),
+    ))
+    rows.append(("Timeout", f"{args.timeout:g}s per request"))
+    rows.append(("Redirects", "Do not follow" if args.no_redirect else "Follow"))
+    rows.append(("Certificates", "Skip verification (--insecure)" if args.insecure else "Verify"))
+    rows.append(("Passive CVE", "NVD + OSV lookup" if args.cve_nvd else ("OSV lookup" if args.cve else "Disabled")))
+    rows.append(("Report Format", plan.report_format or "None"))
     if args.wordlist is not None:
-        table.add_row("Wordlist", escape(str(args.wordlist)))
-        table.add_row("Path discovery limits", f"{args.wordlist_limit} paths; "
-                      f"{args.concurrency} concurrent requests; {args.rate:g} requests/second")
-    console.print(table)
+        rows.append(("Wordlist", safe(args.wordlist, single_line=True)))
+        rows.append((
+            "Discovery Limits",
+            f"{args.wordlist_limit} paths · {args.concurrency} workers · {args.rate:g} req/s",
+        ))
+    console.print(make_kv_table(rows))
     for index in range(len(plan.targets)):
-        console.print("Equivalent command: " + equivalent_command(plan, index),
-                      markup=False, highlight=False, soft_wrap=True)
+        console.print(
+            "Equivalent command: " + equivalent_command(plan, index),
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
 
 
 def execute_plan(plan: ScanPlan, console: Console, runner: Callable) -> list[ScanOutcome]:
@@ -276,21 +301,37 @@ def execute_plan(plan: ScanPlan, console: Console, runner: Callable) -> list[Sca
 
 
 def print_summary(outcomes: list[ScanOutcome], console: Console) -> None:
-    table = Table(title="Scan summary")
-    for column in ("Target", "Status", "HTTP", "Transport", "Header score", "Grade"):
-        table.add_column(column, overflow="fold")
-    labels = {0: "Completed", 1: "Below minimum grade", 2: "Configuration / report error",
-              3: "Connection error", 130: "Stopped"}
+    render_phase_header(console, None, "SESSION SUMMARY")
+    table = make_table(
+        ("Target", {"overflow": "fold"}),
+        ("Status", {"no_wrap": True}),
+        ("HTTP", {"justify": "right", "no_wrap": True}),
+        ("Transport", {"no_wrap": True}),
+        ("Header Score", {"justify": "right", "no_wrap": True}),
+        ("Grade", {"no_wrap": True}),
+    )
+    state_map = {
+        0: "completed",
+        1: "warning",
+        2: "failed",
+        3: "failed",
+        130: "interrupted",
+    }
     for outcome in outcomes:
         report = outcome.report or {}
         transport = report.get("transport") or {}
+        grade_val = str(report.get("grade", "–"))
+        g_col = grade_color(grade_val) if grade_val != "–" else C_MUTED
         table.add_row(
-            escape(outcome.target), labels.get(outcome.exit_code, f"Error {outcome.exit_code}"),
-            str(report.get("status_code", "-")), transport.get("scheme", "-"),
-            str(report.get("score", "-")), report.get("grade", "-"),
+            f"[bold {C_TEXT}]{safe(outcome.target, single_line=True)}[/bold {C_TEXT}]",
+            format_exec_status(state_map.get(outcome.exit_code, "failed")),
+            format_http_status(report.get("status_code")) if report.get("status_code") is not None else f"[{C_MUTED}]–[/{C_MUTED}]",
+            safe(str(transport.get("scheme", "–")).upper(), single_line=True),
+            str(report.get("score", "–")),
+            f"[bold {g_col}]{escape(grade_val)}[/bold {g_col}]",
         )
     console.print(table)
-    console.print("[dim]Scores and grades evaluate security headers; they do not establish that a website is secure.[/dim]")
+    render_muted_note(console, "Scores and grades evaluate HTTP security headers; they do not establish overall application security.")
 
 
 def save_batch_manifest(plan: ScanPlan, outcomes: list[ScanOutcome]) -> None:

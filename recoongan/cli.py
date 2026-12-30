@@ -11,8 +11,6 @@ from .network import normalize_url
 START_USAGE = (
     "  recoongan start                         (prompt for target or targets file)\n"
     "  recoongan start --auto                  (same automated flow; prompt for target)\n"
-    "  recoongan start <target>                (optional inline target)\n"
-    "  recoongan start --targets-file [FILE]   (optional inline or prompted targets file)\n"
     "  recoongan start --edge-config FILE      (offline CloudFront/WAF review)\n"
 )
 START_HELP = (
@@ -21,7 +19,7 @@ START_HELP = (
     + "\nReports: --format pdf (default) or --format json\n"
     "Automation is the default. --auto is optional.\n"
 )
-ROOT_HELP = START_HELP + "Legacy CLI: recoongan <target> [flags]\n"
+ROOT_HELP = START_HELP
 
 
 class MinimalArgumentParser(argparse.ArgumentParser):

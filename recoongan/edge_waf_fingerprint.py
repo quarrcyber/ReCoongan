@@ -16,6 +16,7 @@ class EdgeWafSignature:
     cookie_prefixes: tuple[str, ...] = ()
     status_codes: tuple[int, ...] = ()
     body_markers: tuple[str, ...] = ()
+    cname_markers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.header_contains is None:
@@ -30,6 +31,7 @@ SIGNATURES: tuple[EdgeWafSignature, ...] = (
         header_contains={"server": ("cloudflare",)},
         cookie_prefixes=("__cf_bm", "cf_clearance", "__cflb"),
         body_markers=("attention required! | cloudflare", "cf-browser-verification"),
+        cname_markers=("cloudflare.net", "cdn.cloudflare.net", "cloudflare.com"),
     ),
     EdgeWafSignature(
         provider="Akamai",
@@ -40,6 +42,7 @@ SIGNATURES: tuple[EdgeWafSignature, ...] = (
             "x-cache": ("akamai",),
         },
         cookie_prefixes=("akamai_generated", "ak_bmsc", "bm_sv"),
+        cname_markers=("edgekey.net", "edgesuite.net", "akamaiedge.net", "akamai.net", "akadns.net"),
     ),
     EdgeWafSignature(
         provider="AWS CloudFront / WAF",
@@ -50,6 +53,7 @@ SIGNATURES: tuple[EdgeWafSignature, ...] = (
             "server": ("cloudfront",),
         },
         cookie_prefixes=("awsalb", "awsalbcors", "aws-waf-token"),
+        cname_markers=("cloudfront.net",),
     ),
     EdgeWafSignature(
         provider="Fastly",
@@ -59,6 +63,7 @@ SIGNATURES: tuple[EdgeWafSignature, ...] = (
             "via": ("varnish", "fastly"),
             "x-served-by": ("cache-",),
         },
+        cname_markers=("fastly.net", "fastlylb.net"),
     ),
     EdgeWafSignature(
         provider="Imperva / Incapsula",
@@ -66,12 +71,15 @@ SIGNATURES: tuple[EdgeWafSignature, ...] = (
         headers_any=("x-iinfo", "x-cdn"),
         header_contains={"x-cdn": ("imperva", "incapsula")},
         cookie_prefixes=("incap_ses_", "visid_incap_", "nlbi_"),
+        cname_markers=("incapdns.net", "impervadns.net"),
     ),
     EdgeWafSignature(
         provider="Sucuri",
         category="CDN / WAF",
         headers_any=("x-sucuri-id", "x-sucuri-cache"),
         header_contains={"server": ("sucuri/cloudproxy",)},
+        body_markers=("access denied - sucuri website firewall",),
+        cname_markers=("sucuri.net",),
     ),
     EdgeWafSignature(
         provider="F5 BIG-IP ASM / Advanced WAF",
@@ -81,10 +89,18 @@ SIGNATURES: tuple[EdgeWafSignature, ...] = (
         cookie_prefixes=("ts", "bigipserver"),
     ),
     EdgeWafSignature(
+        provider="Azure Front Door",
+        category="CDN / WAF",
+        headers_any=("x-azure-ref", "x-fd-healthprobe"),
+        header_contains={"x-cache": ("tcp_hit", "tcp_miss")},
+        cname_markers=("azurefd.net", "azureedge.net"),
+    ),
+    EdgeWafSignature(
         provider="Vercel Edge Network",
         category="CDN / Edge",
         headers_any=("x-vercel-id", "x-vercel-cache"),
         header_contains={"server": ("vercel",)},
+        cname_markers=("vercel-dns.com", "vercel.app"),
     ),
     EdgeWafSignature(
         provider="Nginx / Proxy Edge",
@@ -285,6 +301,36 @@ def _extract_from_context(scan_context: Any) -> tuple[dict[str, str], list[str],
     return headers, cookie_names, body_snippet, status_code
 
 
+def _extract_cnames_from_context(scan_context: Any) -> list[str]:
+    if scan_context is None:
+        return []
+    ctx = normalize(scan_context) if is_dataclass(scan_context) else scan_context
+    if not isinstance(ctx, Mapping):
+        return []
+    if "targets" in ctx and "results" not in ctx:
+        targets = ctx.get("targets") or []
+        ctx = targets[0] if targets else {}
+        if not isinstance(ctx, Mapping):
+            return []
+    cnames: list[str] = []
+    dns_blocks: list[Any] = []
+    if isinstance(ctx.get("results"), Mapping):
+        dns_blocks.append(ctx["results"].get("dns_intelligence"))
+    if isinstance(ctx.get("baseline"), Mapping):
+        dns_blocks.append(ctx["baseline"].get("dns_intelligence"))
+    for step in ctx.get("steps") or []:
+        if isinstance(step, Mapping) and isinstance(step.get("data"), Mapping):
+            dns_blocks.append(step["data"].get("dns_intelligence"))
+    dns_blocks.append(ctx.get("dns_intelligence"))
+    for block in dns_blocks:
+        if isinstance(block, Mapping):
+            for cname in block.get("cname_chain") or []:
+                val = str(cname).strip().rstrip(".").lower()
+                if val:
+                    cnames.append(val)
+    return list(dict.fromkeys(cnames))
+
+
 def fingerprint_edge_waf(
     scan_context: Any = None,
     *,
@@ -293,6 +339,7 @@ def fingerprint_edge_waf(
     cookies: Any = None,
     body_snippet: str | None = None,
     status_code: int | None = None,
+    cname_chain: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """
     Nhận diện các nhà cung cấp Edge / CDN / WAF từ dữ liệu đã thu thập trong scan_context
@@ -321,6 +368,14 @@ def fingerprint_edge_waf(
         final_body = str(body_snippet).lower()
     if status_code is not None:
         final_status = status_code
+
+    merged_cnames = _extract_cnames_from_context(scan_context)
+    if cname_chain:
+        merged_cnames = list(
+            dict.fromkeys(
+                [*merged_cnames, *(str(c).strip().rstrip(".").lower() for c in cname_chain if c)]
+            )
+        )
 
     detections: list[dict[str, Any]] = []
 
@@ -354,6 +409,14 @@ def fingerprint_edge_waf(
             if marker.lower() in final_body:
                 evidences.append(f"Body marker: '{marker}'")
                 score += 30
+                break
+
+        for cname_marker in sig.cname_markers:
+            cm_low = cname_marker.lower()
+            matched_cnames = [c for c in merged_cnames if cm_low in c]
+            if matched_cnames:
+                evidences.append(f"DNS CNAME match: {', '.join(matched_cnames)}")
+                score += 40
                 break
 
         if sig.status_codes and evidences and final_status in sig.status_codes:

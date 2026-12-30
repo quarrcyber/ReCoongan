@@ -13,8 +13,7 @@ With a single command — **`recoongan start <target>`** — ReCoongan executes 
 | Item | Details |
 | :--- | :--- |
 | **Version** | `0.2.1` |
-| **Primary Workflow** | `recoongan start <target>` (automated end-to-end recon & report export) |
-| **Granular CLI** | `recoongan <target> [flags]` (modular checks & CI/CD policy gating) |
+| **Primary Workflow** | `recoongan start` (automated end-to-end recon & report export) |
 | **Offline Review** | `recoongan start --edge-config <cloudfront.json>` (zero-network config audit) |
 | **Report Formats** | Styled A4 **PDF** (+ self-contained **HTML** fallback) and structured **JSON** |
 | **Package Footprint** | `~0.65 MB` uncompressed (`<200 KB` zipped), zero external scanner binaries |
@@ -195,7 +194,7 @@ python -m playwright install chromium
 
 ## CLI Usage Guide
 
-### 1. Automated Workflow (`recoongan start`)
+All reconnaissance modules are integrated into the unified **`recoongan start`** workflow (standalone manual per-flag CLI execution is disabled).
 
 ```powershell
 # Launch and enter a single target or targets.txt file interactively -> HTML + PDF report in .\reports\
@@ -203,66 +202,35 @@ python -m playwright install chromium
 .\recoongan.cmd start --auto
 .\recoongan.cmd start --format json
 
-# Optional: pass target or targets file inline directly
-.\recoongan.cmd start https://example.com
-.\recoongan.cmd start --targets-file targets.txt --format pdf
-
 # Self-signed lab target with custom wordlist, extensions, recursion, and rate limit
-.\recoongan.cmd start https://localhost:8443 --insecure --wordlist ".\wordlist-congan\wps-list.txt" -x php,json --depth 1 --rate 10
+.\recoongan.cmd start --insecure --wordlist ".\wordlist-congan\wps-list.txt" -x php,json --depth 1 --rate 10
 
 # Enrich passive CVE lookup with NVD 2.0 or run strictly from local OSV cache
-.\recoongan.cmd start https://example.com --cve-nvd
-.\recoongan.cmd start https://example.com --cve-offline
+.\recoongan.cmd start --cve-nvd
+.\recoongan.cmd start --cve-offline
 
 # Offline AWS CloudFront / WAF configuration review
 .\recoongan.cmd start --edge-config examples\cloudfront.json
 ```
 
-### 2. Modular / Granular CLI (`recoongan <target> [flags]`)
+### `recoongan start` Options Reference
 
-Use the direct flag interface when you only want specific modules or CI/CD security-header gating:
-
-```powershell
-# Baseline HTTP info + security header grade only
-.\recoongan.cmd https://example.com
-
-# Targeted HTTP intelligence + Edge/CDN/WAF fingerprinting + Cookie & Redirect audit
-.\recoongan.cmd https://example.com --http-intel --detect-edge --check-cookies --show-redirects
-
-# Infrastructure & TLS inspection
-.\recoongan.cmd https://example.com --check-tls --dns --dns-records --check-services --correlate
-
-# All safe passive/lightweight modules + passive CVE mapping + JSON export
-.\recoongan.cmd https://example.com --all --cve --save-report ".\reports\full-scan.json"
-
-# Active directory/file discovery with extension expansion & CI/CD minimum grade check
-.\recoongan.cmd https://example.com --discover-paths ".\wordlist-congan\wordlist.txt" --wordlist-limit 500 -x php,html,txt --rate 20 --minimum-grade B
-```
-
-### Common CLI Flags Reference
-
-| Flag | Description |
+| Option | Description |
 | :--- | :--- |
-| `start <target>` | Run the automated end-to-end reconnaissance & report workflow |
-| `--targets-file FILE` | Scan up to 100 targets from a UTF-8 file in a single `start` session |
-| `--format {pdf,json}` | Report output format for `recoongan start` (default: `pdf`) |
-| `--edge-config FILE` | Offline AWS CloudFront & WAF JSON configuration review (`start` mode) |
-| `--detect-edge`, `--waf-intel` | Passively fingerprint CDN, Edge, and WAF providers from HTTP evidence |
-| `--http-intel` | Inspect technology banners, frameworks, API indicators, and auth surface |
-| `--check-cookies` | Audit `Set-Cookie` security flags (`Secure`, `HttpOnly`, `SameSite`, prefixes) |
-| `--show-redirects` | Display the full HTTP redirect hop chain |
-| `--check-tls` | Inspect TLS versions, cipher, certificate trust, expiry, and SAN hostnames |
-| `--dns [N]`, `--dns-records` | Resolve discovered hostnames (default `50`) and query `A/AAAA/CNAME/MX/NS/TXT` |
-| `--check-services [N]` | Probe `HTTP/80` and `HTTPS/443` reachability on resolved hosts (default `25`) |
-| `--known-files` | Probe `robots.txt`, `sitemap.xml`, and `security.txt` |
-| `--discover-content [N]` | Probe passive same-host URL candidates discovered from public files |
-| `--discover-paths FILE` | Run active path discovery using a wordlist (`-x EXTS`, `--depth 0..3`, `--rate RPS`) |
-| `--cve`, `--cve-offline`, `--cve-nvd` | Passive CVE mapping via OSV, local SQLite cache, and optional NVD 2.0 |
-| `--correlate` | Cross-link evidence across HTTP, TLS, DNS, services, redirects, and CVEs |
-| `--all` | Enable all safe reconnaissance modules (excluding active wordlist scan) |
-| `--insecure` | Skip certificate verification for HTTP fetches while keeping TLS trust audit |
-| `--save-report FILE`, `--json FILE` | Write full structured JSON output in modular CLI mode |
-| `--minimum-grade {A..F}` | Exit with code `1` if the HTTP security header grade is below threshold |
+| `start` | Launch the unified automated reconnaissance & report workflow (prompts for target or targets file) |
+| `--auto` | Optional compatibility alias (automation is the default) |
+| `--format {pdf,json}` | Report output format (default: `pdf` with automatic `.html` fallback) |
+| `--edge-config FILE` | Offline AWS CloudFront & WAF JSON configuration review (no target requests) |
+| `--insecure` | Skip certificate verification for HTTP fetches while keeping independent TLS trust validation |
+| `--timeout SECONDS` | Per-request timeout in seconds (default: `10`) |
+| `--wordlist FILE` | Custom wordlist for Phase 2 active path discovery (defaults to `wordlist-congan/wordlist.txt`) |
+| `-x`, `--extensions EXTS` | Expand extensionless wordlist paths (e.g., `php,html,json`) |
+| `--depth {0..3}` | Recursive directory discovery depth (default: `0`) |
+| `--rate RPS` | Maximum requests per second for Phase 2 path discovery |
+| `--cve-offline` | Query passive CVEs strictly from the local OSV SQLite cache |
+| `--cve-nvd` | Enrich passive CVE mapping with online NVD 2.0 lookups |
+| `--cve-cache FILE` | Custom path for the local OSV SQLite cache |
+| `--cve-timeout SECONDS` | Timeout for each OSV/NVD advisory lookup (default: `5`) |
 
 ---
 

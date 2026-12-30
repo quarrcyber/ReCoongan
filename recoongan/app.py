@@ -64,7 +64,7 @@ from .network import (
     is_certificate_error,
     parse_tls_endpoint,
 )
-from .cli import parse_args
+from .cli import START_HELP, START_USAGE, parse_args
 from .http_recon import (
     collect_http_metadata,
     collect_http_intelligence,
@@ -122,21 +122,52 @@ from .branding import (
     print_recoongan_banner,
 )
 from .runtime import configure_console
+from .ui import (
+    C_HIGH,
+    C_LOW,
+    C_MEDIUM,
+    C_MUTED,
+    C_SUCCESS,
+    C_TEXT,
+    create_console,
+    create_progress,
+    render_module_header,
+    render_muted_note,
+    render_phase_header,
+    safe,
+)
 
 #console
-console = Console()
+console = create_console()
 
 #-----------------------main---------------------------------
 def main() -> int:
     configure_console()
     try:
-        # Dispatch before the legacy positional-target parser.
-        if sys.argv[1:2] == ["start"]:
+        args = sys.argv[1:]
+        if args[:1] == ["start"]:
             from .start_workflow import start_main
-            return start_main(sys.argv[2:], console)
-        return run_scan(parse_args())
+            return start_main(args[1:], console)
+        if args in (["-h"], ["--help"]) or (
+            not args and sys.stdin.isatty() and sys.stdout.isatty()
+        ):
+            print(START_HELP, end="")
+            return 0
+        if args in (["-v"], ["--version"]):
+            print("ReCoongan 0.2.1")
+            return 0
+        if not args:
+            print(f"Error: Use 'recoongan start' to begin.\n\n{START_USAGE}", file=sys.stderr, end="")
+            return 2
+        print(
+            "Error: Standalone manual CLI flags are disabled. "
+            f"All reconnaissance modules are integrated into 'recoongan start'.\n\n{START_USAGE}",
+            file=sys.stderr,
+            end="",
+        )
+        return 2
     except (KeyboardInterrupt, EOFError):
-        console.print("\n[yellow]Scan cancelled.[/yellow]")
+        console.print(f"\n  [{C_MEDIUM}]! Scan cancelled.[/{C_MEDIUM}]")
         return 130
 
 
@@ -225,7 +256,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
     try:
         url = normalize_url(target)
     except (ValueError, httpx.InvalidURL) as exc:
-        console.print(f"[red][!] Invalid target: {escape(str(exc))}[/red]")
+        console.print(f"  [{C_HIGH}]× Invalid target:[/{C_HIGH}] {safe(exc, single_line=True)}")
         return 2
 
     target_hostname = urlsplit(
@@ -251,25 +282,23 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
 
     except httpx.TimeoutException:
         console.print(
-            "[red][!] Request timed out.[/red]"
+            f"  [{C_HIGH}]× Request timed out.[/{C_HIGH}]"
         )
         return 3
 
     except httpx.RequestError as exc:
         console.print(
-            f"[red][!] Request failed: "
-            f"{escape(str(exc))}[/red]"
+            f"  [{C_HIGH}]× Request failed:[/{C_HIGH}] {safe(exc, single_line=True)}"
         )
         if is_certificate_error(exc):
             console.print(
-                "[yellow]Certificate verification failed. To inspect this "
-                "target anyway, rerun with --insecure. HTTPS remains encrypted, "
-                "but the HTTP client will not verify certificates.[/yellow]"
+                f"  [{C_MEDIUM}]![/{C_MEDIUM}] [{C_LOW}]Certificate verification failed. "
+                "Rerun with --insecure to inspect this target; TLS trust checks remain independent.[/{C_LOW}]"
             )
         return 3
 
     except (ValueError, httpx.InvalidURL) as exc:
-        console.print(f"[red][!] Invalid target: {escape(str(exc))}[/red]")
+        console.print(f"  [{C_HIGH}]× Invalid target:[/{C_HIGH}] {safe(exc, single_line=True)}")
         return 2
 
     # =========================================================
@@ -314,6 +343,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
         stage("CVE: mapping observed technology versions")
         cve_intelligence = collect_cve_intelligence(
             http_intelligence,
+            response=response,
             offline=getattr(args, "cve_offline", False),
             cache_path=getattr(args, "cve_cache", None),
             timeout=getattr(args, "cve_timeout", 5.0),
@@ -491,19 +521,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
 
         dns_started = time.perf_counter()
 
-        with Progress(
-            SpinnerColumn(),
-            TextColumn(
-                "[cyan]"
-                "{task.description}"
-                "[/cyan]"
-            ),
-            BarColumn(),
-            MofNCompleteColumn(),
-            TimeElapsedColumn(),
-            console=console,
-            transient=True,
-        ) as progress:
+        with create_progress(console, know_total=True) as progress:
 
             total_hosts = min(
                 len(hostname_candidates),
@@ -578,17 +596,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
             time.perf_counter()
         )
 
-        with Progress(
-            SpinnerColumn(),
-            TextColumn(
-                "[cyan]{task.description}[/cyan]"
-            ),
-            BarColumn(),
-            MofNCompleteColumn(),
-            TimeElapsedColumn(),
-            console=console,
-            transient=True,
-        ) as progress:
+        with create_progress(console, know_total=True) as progress:
             task_id = progress.add_task(
                 "DNS records",
                 total=DNS_INTELLIGENCE_QUERY_COUNT,
@@ -669,19 +677,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
             * 2
         )
 
-        with Progress(
-            SpinnerColumn(),
-            TextColumn(
-                "[cyan]"
-                "{task.description}"
-                "[/cyan]"
-            ),
-            BarColumn(),
-            MofNCompleteColumn(),
-            TimeElapsedColumn(),
-            console=console,
-            transient=True,
-        ) as progress:
+        with create_progress(console, know_total=True) as progress:
 
             task_id = progress.add_task(
                 "Service validation",
@@ -767,16 +763,13 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
             response
         )
 
-        print_http_cookies(
-            cookies
-        )
-
         cookie_findings = analyze_cookie_security(
             cookies
         )
 
-        print_cookie_findings(
-            cookie_findings
+        print_http_cookies(
+            cookies,
+            findings=cookie_findings,
         )
 
     # =========================================================
@@ -1004,17 +997,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
         )
 
         try:
-            with Progress(
-                SpinnerColumn(),
-                TextColumn(
-                    "[cyan]{task.description}[/cyan]"
-                ),
-                BarColumn(),
-                MofNCompleteColumn(),
-                TimeElapsedColumn(),
-                console=console,
-                transient=True,
-            ) as progress:
+            with create_progress(console, know_total=True) as progress:
                 task_id = progress.add_task(
                     "Passive content discovery",
                     total=None,
@@ -1087,17 +1070,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
         stage("Web: wordlist path discovery")
     
         try:
-            with Progress(
-                SpinnerColumn(),
-                TextColumn(
-                    "[cyan]{task.description}[/cyan]"
-                ),
-                BarColumn(),
-                MofNCompleteColumn(),
-                TimeElapsedColumn(),
-                console=console,
-                transient=True,
-            ) as progress:
+            with create_progress(console, know_total=True) as progress:
                 task_id = progress.add_task(
                     "Subdirectory/path discovery",
                     total=len(wordlist_candidates),
@@ -1283,8 +1256,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
             return 2
 
         console.print(
-            f"\n[green][+] JSON report saved to "
-            f"{escape(args.json)}[/green]"
+            f"\n  [{C_SUCCESS}]✓ JSON report saved:[/{C_SUCCESS}] [{C_TEXT}]{escape(args.json)}[/{C_TEXT}]"
         )
     # =========================================================
     # 15. FAIL-UNDER POLICY
@@ -1309,9 +1281,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
             args.fail_under,
         ):
             console.print(
-                f"\n[red][!] Grade {grade} "
-                f"is below required grade "
-                f"{args.fail_under}.[/red]"
+                f"\n  [{C_HIGH}]× Grade {grade} is below required minimum grade {args.fail_under}.[/{C_HIGH}]"
             )
 
             return 1
@@ -1322,8 +1292,7 @@ def run_scan(args, *, report_callback=None, stage_callback=None) -> int:
     )
 
     console.print(
-        f"\n[green][+] Scan completed[/green] "
-        f"[dim]in {scan_elapsed:.2f}s[/dim]"
+        f"\n  [{C_SUCCESS}]✓ Scan completed[/{C_SUCCESS}] [{C_MUTED}]in {scan_elapsed:.2f}s[/{C_MUTED}]"
     )
 
     return 0

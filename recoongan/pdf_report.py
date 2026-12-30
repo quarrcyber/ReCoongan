@@ -9,6 +9,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .edge_waf_fingerprint import fingerprint_edge_waf
 from .scan_context import normalize
+from .subdomain_recon import extract_base_domain
 
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
@@ -36,11 +37,12 @@ def report_view(context) -> dict:
             data["edge_waf_fingerprint"] = fingerprint_edge_waf(item)
         edge_waf = data["edge_waf_fingerprint"]
         http = data.get("http_intelligence") or {}
+        web_surface = data.get("web_surface") or {}
         dns = data.get("dns_intelligence") or {}
         tls = data.get("tls") or {}
         technologies = http.get("technology_hints", []) + http.get("framework_indicators", [])
         findings = list(data.get("findings", [])) + list(data.get("cookie_findings", []))
-        findings += http.get("findings", []) + dns.get("findings", []) + tls.get("security_findings", [])
+        findings += http.get("findings", []) + web_surface.get("findings", []) + dns.get("findings", []) + tls.get("security_findings", [])
         findings = [f for f in findings if f.get("status") not in {"OK", "INFO"}]
         ips = {ip for result in data.get("dns_resolutions", [])
                for ip in result.get("ipv4_addresses", []) + result.get("ipv6_addresses", [])}
@@ -48,8 +50,9 @@ def report_view(context) -> dict:
         cve = data.get("cve_intelligence") or {}
         found_paths = {p["url"] for p in paths if p.get("classification") in {"FOUND", "REDIRECT", "PROTECTED"} and not p.get("soft_404")}
         host = urlsplit(item["target"] if "://" in item["target"] else "https://" + item["target"]).hostname or ""
+        base_host = extract_base_domain(host) or host
         subdomains = {c["hostname"] for c in data.get("hostname_candidates", [])
-                      if c["hostname"].endswith("." + host)}
+                      if base_host and c["hostname"].endswith("." + base_host)}
         targets.append(dict(context=item, data=data, results=data, technologies=technologies,
                             findings=findings, ips=sorted(ips), paths=paths,
                             counts=dict(subdomains=len(subdomains), ips=len(ips),

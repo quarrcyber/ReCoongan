@@ -76,12 +76,14 @@
 {% for step in c.steps %}<tr><td>{{ step.title }} ({{ step.phase }})</td><td class="status">{{ step.status }}</td><td>{{ step.flags }}{% if step.note %}<br>{{ step.note }}{% endif %}</td></tr>{% endfor %}
 </tbody></table>
 <h2>2. Thông tin Tên miền &amp; Hạ tầng DNS</h2>
-<table class="metadata"><colgroup><col class="label"><col class="value"><col class="label"><col class="value"></colgroup><tbody><tr><th>Registrar</th><td>Chưa thu thập</td><th>ASN / Tổ chức</th><td>Chưa thu thập</td></tr><tr><th>IP ghi nhận</th><td>{{ target.ips | join(', ') or 'Chưa thu thập' }}</td><th>WAF / CDN</th><td>{{ results.edge_waf_fingerprint.primary_provider or 'Không phát hiện dấu hiệu rõ ràng' }}</td></tr></tbody></table>
+{% set rdap = d.get('rdap') or {} %}
+<table class="metadata"><colgroup><col class="label"><col class="value"><col class="label"><col class="value"></colgroup><tbody><tr><th>Registrar</th><td>{{ rdap.get('registrar') or 'Chưa thu thập' }}{% if rdap.get('expires_at') %}<br>Hết hạn: {{ rdap.expires_at }}{% endif %}</td><th>ASN / Tổ chức</th><td>{{ rdap.get('organization') or 'Chưa thu thập' }}{% if rdap.get('cidr') %} ({{ rdap.cidr }}){% endif %}</td></tr><tr><th>IP ghi nhận</th><td>{{ target.ips | join(', ') or 'Chưa thu thập' }}</td><th>WAF / CDN</th><td>{{ results.edge_waf_fingerprint.primary_provider or 'Không phát hiện dấu hiệu rõ ràng' }}</td></tr></tbody></table>
 {% if d.get('dns_intelligence') %}
 <table><thead><tr><th>Host / Loại</th><th>Giá trị bản ghi</th><th>TTL / Ghi chú</th></tr></thead><tbody>{% for record in d.dns_intelligence.records %}<tr><td>{{ record.hostname }}<br>{{ record.record_type }}</td><td>{{ record['values'] | join('\n') }}</td><td>TTL: chưa thu thập<br>{{ record.error or '' }}</td></tr>{% endfor %}</tbody></table>
 {% for key, value in d.dns_intelligence.items() if key != 'records' %}<h3>{{ key }}</h3>{{ detail(value) }}{% endfor %}{% else %}{{ empty() }}{% endif %}
 <h2>3. Khám phá Tên miền phụ &amp; Hostname ứng viên</h2>
 <p class="muted">Nguồn chứng chỉ có thể chứa hostname ngoài mục tiêu. Không suy luận hostname đang hoạt động chỉ từ SAN.</p>
+{% if d.get('subdomain_discovery') %}<p><strong>Quét Subdomain tự động:</strong> {{ d.subdomain_discovery.base_domain or 'Không áp dụng' }} · Đã kiểm tra {{ d.subdomain_discovery.checked_count }} nhãn ({{ d.subdomain_discovery.wordlist }}{% if d.subdomain_discovery.get('crtsh_count') %} + {{ d.subdomain_discovery.crtsh_count }} từ crt.sh{% endif %}) · Phát hiện {{ d.subdomain_discovery.found_count }} subdomain{% if d.subdomain_discovery.note %} · {{ d.subdomain_discovery.note }}{% endif %}</p>{% endif %}
 {% if d.get('hostname_candidates') %}{{ detail(d.hostname_candidates) }}{% endif %}
 {% if d.get('dns_resolutions') %}{{ detail(d.dns_resolutions) }}{% else %}{{ empty() }}{% endif %}
 <h2>4. Kiểm tra Dịch vụ HTTP/HTTPS (Service Discovery)</h2>
@@ -89,6 +91,14 @@
 <h2>5. Nhận diện Công nghệ Web (Technology Fingerprinting)</h2>
 {% if target.technologies %}<table><thead><tr><th>Danh mục / Thành phần</th><th>Độ tin cậy</th><th>Bằng chứng</th></tr></thead><tbody>{% for row in target.technologies %}<tr><td>{{ row.category }} / {{ row.name }}</td><td>{{ row.confidence }}</td><td>{{ row.evidence }}</td></tr>{% endfor %}</tbody></table>{% else %}{{ empty() }}{% endif %}
 {% if d.get('http_intelligence') %}<h3>API, xác thực và metadata</h3>{% for key in ['api_indicators', 'auth_surface', 'metadata'] %}{% if d.http_intelligence.get(key) %}<h4>{{ key }}</h4>{{ detail(d.http_intelligence[key]) }}{% endif %}{% endfor %}{% endif %}
+{% set ws = d.get('web_surface') or {} %}
+{% if ws.get('forms') or ws.get('parameterized_urls') or ws.get('emails') or ws.get('cloud_storage') %}
+<h3>Bề mặt HTML &amp; Cloud Storage</h3>
+{% if ws.get('forms') %}<h4>HTML Forms ({{ ws.forms | length }})</h4>{{ detail(ws.forms) }}{% endif %}
+{% if ws.get('parameterized_urls') %}<h4>URL có tham số ({{ ws.parameterized_urls | length }})</h4>{{ detail(ws.parameterized_urls) }}{% endif %}
+{% if ws.get('emails') %}<h4>Email công khai ({{ ws.emails | length }})</h4>{{ detail(ws.emails) }}{% endif %}
+{% if ws.get('cloud_storage') %}<h4>Cloud Storage Buckets ({{ ws.cloud_storage | length }})</h4>{{ detail(ws.cloud_storage) }}{% endif %}
+{% endif %}
 <h3>Passive CVE Intelligence</h3>
 {% if d.get('cve_intelligence') %}
 <p class="muted">Kết quả CVE chỉ dựa trên phiên bản quan sát được, không xác nhận khả năng khai thác.</p>
