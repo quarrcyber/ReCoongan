@@ -154,7 +154,7 @@ def main() -> int:
             print(START_HELP, end="")
             return 0
         if args in (["-v"], ["--version"]):
-            print("ReCoongan 0.2.1")
+            print("ReCoongan 0.3.5")
             return 0
         if not args:
             print(f"Error: Use 'recoongan start' to begin.\n\n{START_USAGE}", file=sys.stderr, end="")

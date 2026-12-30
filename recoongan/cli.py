@@ -263,7 +263,7 @@ def parse_args(argv: list[str] | None = None):
         "-v",
         "--version",
         action="version",
-        version="ReCoongan 0.2.1",
+        version="ReCoongan 0.3.5",
     )
 
     # =========================================================
